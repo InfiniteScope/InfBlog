@@ -39,7 +39,7 @@ export function MusicPlayerMini() {
               : "展开音乐播放器"
           }
         >
-          <div className="relative h-7 w-7 overflow-hidden rounded-full">
+          <div data-mini-album className="relative h-7 w-7 overflow-hidden rounded-full">
             {track.cover ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img

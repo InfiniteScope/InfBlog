@@ -59,9 +59,7 @@ export function EditionPage({
 }
 
 /**
- * UI 主题转场编排：经典 ⇄ 探索各有一段全屏覆盖层动画
- * （探索 = WebGL 月升；经典 = 碎形涟漪），满幕瞬间完成换肤。
- * 覆盖层 fixed inset-0 z-100，盖住导航栏/侧边栏/全部界面——转场是全局的。
+ * 两个方向共享同一个词标和月心，换树时由画布接手标题。
  * 切换时刷新服务端树。原有播放器与公共布局保持挂载。
  * reduced-motion 直接切换无动画。
  */
@@ -136,7 +134,6 @@ function TransitionOverlay({
   onDone: () => void
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
-  const veilRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -144,22 +141,17 @@ function TransitionOverlay({
       onDone()
       return
     }
-    /* 覆盖层 canvas（z-100）盖住整个视口（导航/侧栏在内）；
-       veil（z-60，导航之上）是经典转场的入夜铺垫层。 */
-    const veil = veilRef.current
     let disposed = false
     let cleanup: (() => void) | undefined
-    const callbacks = { onSwap: () => onSwap(theme), onDone }
-    // 转场含 WebGL 场景，只有实际发起切换才加载。
-    const load =
-      theme === "explore"
-        ? import("./transition-explore").then(({ playExploreTransition }) => {
-            if (!disposed) cleanup = playExploreTransition(canvas, callbacks)
-          })
-        : import("./transition-classic").then(({ playClassicTransition }) => {
-            if (!disposed)
-              cleanup = playClassicTransition(canvas, callbacks, veil)
-          })
+    const callbacks = {
+      onSwap: () => onSwap(theme),
+      onDone,
+      ready: () => getUiTheme() === theme,
+    }
+    const load = import("./transition-word").then(({ playWordTransition }) => {
+      if (!disposed)
+        cleanup = playWordTransition(canvas, theme === "explore", callbacks)
+    })
     void load.catch(() => {
       if (disposed) return
       onSwap(theme)
@@ -172,17 +164,10 @@ function TransitionOverlay({
   }, [theme, onSwap, onDone])
 
   return (
-    <>
-      <div
-        ref={veilRef}
-        aria-hidden
-        className="pointer-events-none fixed inset-0 z-[60] bg-[#020408] opacity-0"
-      />
-      <canvas
-        ref={canvasRef}
-        aria-hidden
-        className="fixed inset-0 z-[100] h-full w-full"
-      />
-    </>
+    <canvas
+      ref={canvasRef}
+      aria-hidden
+      className="fixed inset-0 z-[100] h-full w-full"
+    />
   )
 }

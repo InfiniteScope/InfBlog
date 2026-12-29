@@ -71,6 +71,7 @@ export function MusicPlayerCard({ className }: MusicPlayerCardProps) {
 
   return (
     <div
+      data-radio-card
       className={cn(
         "relative flex h-56 flex-col overflow-hidden rounded-2xl border border-border/60 bg-gradient-to-br from-card/95 via-card/90 to-accent/5 p-1 shadow-xl shadow-accent/5 backdrop-blur-xl",
         className

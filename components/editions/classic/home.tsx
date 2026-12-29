@@ -42,7 +42,9 @@ export async function ClassicHome() {
             <section className="flex flex-col justify-center space-y-4">
               <TypedHeading className="font-mono text-sm tracking-widest text-accent" />
               <h1 className="font-display text-3xl tracking-tight md:text-5xl lg:text-5xl">
-                {siteConfig.name}
+                <span data-classic-word>{siteConfig.name === "InfBlog" ? (
+                  <>InfBl<span data-classic-o>o</span>g</>
+                ) : siteConfig.name}</span>
               </h1>
               <p className="max-w-xl text-base leading-relaxed text-muted-foreground md:text-lg">
                 {siteConfig.description}

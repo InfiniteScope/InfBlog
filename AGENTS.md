@@ -85,6 +85,10 @@
 - **书签提示的宽度与排版**：底部 `Toaster` 设了 `--width: 430px`（见 app/layout.tsx）。默认 356px 扣掉图标（16）与两个按钮后**文本区只剩 147px**，描述会折成「…要跳回上次的 / 位置吗？」；430px 下文本区 221px、描述单行。375px 窄屏仍会折成 2 行但不溢出屏幕。
 - **书签提示的进度条**：`components/blog/bookmark-prompt.tsx` 的 `CountdownBar` 是 sonner `description` 里的一棵 React 元素（`<span data-bm-countdown>`），时长由 `useId` 作用域的 `<style>` 注入 `--bookmark-prompt-ms`（在 effect 里注入，确保"设好变量"发生在"动画起跑"之前，否则条会先按默认时长跑）。卡片在 hover 时被 sonner 标记为 `data-expanded=true`，所以"桥"的隐藏规则必须写 `[data-expanded="true"]` 且加 `!important`（用 `background: transparent` 而非 `display: none`，保留 `height: calc(var(--gap)+1px)` 的占位以免与相邻 toast 重叠）。
 
+## 当前状态（2026-12-30 动画单独发布）
+
+- 首页双向转场以月入字间为主，按需载入 transition-word.ts 与 transition-orbit.ts，支持 Esc、减弱动态及窄屏。只包含转场、首页字标、播放器定位及相关样式。其他开发中的界面和独立终端另行发布。
+
 ## 当前状态（2026-11-18）
 
 - **新文章《太空非伊甸》及克制融合型专属演出层（已推 GitHub `2ddf8b9` 并部署上线，`BUILD_ID: rpQ0SABWw6f5arZrj-d2J`）**：

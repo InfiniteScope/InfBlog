@@ -1,26 +1,79 @@
-/** 月亮在屏幕上的"家"（视口像素坐标）：以 hero 的 WebGL 场景画布
- *  （#hero-moon-canvas）为基准——月亮在场景 uv (0.44, 0.5)、R=0.13（高度比），
- *  与 moon-scene.ts 的常量严格一致。转场引擎用它定位冰纹放射原点等。 */
-export function getMoonHome() {
-  const W = window.innerWidth
-  const H = window.innerHeight
-  const el = document.getElementById("hero-moon-canvas")
-  const r = el?.getBoundingClientRect()
-  if (r && r.width > 0 && r.height > 0) {
-    return {
-      cx: r.left + r.width * 0.44,
-      cy: r.top + r.height * 0.5,
-      R: r.height * 0.13,
-    }
-  }
-  const base = Math.min(W, H)
-  return { cx: W * 0.5, cy: H * 0.5, R: base * 0.13 }
+// 经典与探索在同一条轨迹两端。转场只读取画布几何，不会提前加载 WebGL。
+type Position = { x: number; y: number; r: number; left: number }
+type HeroScene = { position(): Position; setPaused(value: boolean): void }
+
+const scenes = new WeakMap<
+  HTMLCanvasElement,
+  { position(): Position; sync(): void }
+>()
+let covered = false
+
+// 过场可能先于 WebGL 画布挂载。可见性和遮挡状态必须同时满足才恢复逐帧绘制。
+export function setMoonCovered(value: boolean) {
+  if (covered === value) return
+  covered = value
+  const canvas = document.querySelector<HTMLCanvasElement>("#hero-moon-canvas")
+  if (canvas) scenes.get(canvas)?.sync()
 }
 
-/** 转场引擎拿到的"夜幕层"句柄（经典转场在霜幕后用作入夜铺垫） */
-export interface MoonHandle {
-  /** 旧 DOM 月亮已移除（月亮现为 hero WebGL 场景），恒为 null */
-  rise: null
-  /** 夜幕层（转场引擎逐帧驱动透明度） */
-  veil: HTMLElement | null
+export function registerMoon(canvas: HTMLCanvasElement, scene: HeroScene) {
+  let visible = true
+  const sync = () => scene.setPaused(!visible || covered)
+  const io = new IntersectionObserver(([entry]) => {
+    visible = entry.isIntersecting
+    sync()
+  })
+  scenes.set(canvas, { position: () => scene.position(), sync })
+  io.observe(canvas)
+  sync()
+  canvas.dataset.ready = "true"
+  return () => {
+    io.disconnect()
+    scenes.delete(canvas)
+    delete canvas.dataset.ready
+  }
+}
+
+export function moonLayout(w: number, h: number, playerLeft?: number) {
+  const limit = playerLeft ? ((playerLeft - 18) * 0.72) / w - 0.014 : 0.631
+  const x = Math.max(
+    0.28,
+    Math.min(limit, Math.max(0.44, 0.749 - (0.185 * w) / h))
+  )
+  return { x, r: Math.min(0.101, (w * Math.min(0.08, x * 0.16)) / h) }
+}
+
+export function getMoonHome() {
+  const el = document.querySelector<HTMLCanvasElement>("#hero-moon-canvas")
+  const pos = el && scenes.get(el)?.position()
+  const box =
+    el?.getBoundingClientRect() ??
+    document.querySelector("main")?.getBoundingClientRect()
+  const left = box?.left ?? 0,
+    top = box?.top ?? 57
+  const w = box?.width || innerWidth
+  const h =
+    el && box
+      ? box.height
+      : Math.max(innerWidth < 1024 ? 1 : 420, innerHeight - top)
+  const player =
+    innerWidth < 1024 ? undefined : w - Math.min(380, innerWidth * 0.32) - 32
+  const layout = pos || moonLayout(w, h, player)
+  const cx = left + w * layout.x
+  const cy = top + h * (1 - (pos?.y ?? 0.5))
+  const R = layout.r * h
+  return {
+    cx,
+    cy,
+    R,
+    ready: !!pos,
+    left: pos ? left + pos.left * w : Math.max(left + w * 0.061, cx - R * 6),
+    visible:
+      R > 0 &&
+      cx >= R &&
+      cx <= innerWidth - R &&
+      cy >= R &&
+      cy <= innerHeight - R,
+    angle: Math.atan2(cy - top - h * 0.4, cx - left + w * 0.08),
+  }
 }

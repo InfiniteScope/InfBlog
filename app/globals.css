@@ -822,12 +822,29 @@ input[type="range"].music-slider::-moz-range-thumb {
   height: 100%;
 }
 
+/* 小屏播放器在文字区下方单独占一行，不计入折射中心的高度。 */
+@media (max-width: 1023px) {
+  .v2-hero-night .v2-hero-canvas {
+    height: calc(100svh - 3.5rem);
+  }
+}
+
+@media (max-width: 1023px) and (max-height: 520px) {
+  .v2-hero-night.webgl-on .v2-hero-copy {
+    gap: 10px;
+    padding-bottom: 20px;
+  }
+  .v2-hero-night.webgl-on .v2-hero-copy > p {
+    margin: 0;
+  }
+}
+
 .v2-hero-night.webgl-on .v2-hero-title {
   display: none;
 }
 
 /* WebGL 激活时打字机 kicker 一并隐藏（背景 shader 已有 InfBlog 折射大字），
-   剩余两行副文案移出 shader 色带：窄屏沉底，lg 下锚定在色带下方（~68%），
+   剩余两行副文案移出 shader 色带：窄屏沉底，lg 下锚定在色带下方，
    不再叠在 shader 大字上；WebGL 不可用时整块保持居中兜底。 */
 .v2-hero-night.webgl-on .v2-hero-typed {
   display: none;
@@ -838,9 +855,20 @@ input[type="range"].music-slider::-moz-range-thumb {
 }
 
 @media (min-width: 1024px) {
+  .v2-hero-night {
+    --radio-width: clamp(320px, 32vw, 380px);
+    min-height: max(420px, calc(100svh - 3.5rem));
+  }
+  .v2-hero-player {
+    width: var(--radio-width);
+  }
+  .v2-hero-copy {
+    right: max(38vw, calc(var(--radio-width) + 4rem));
+    max-width: calc(100% - max(38vw, var(--radio-width) + 4rem) - 2rem);
+  }
   .v2-hero-night.webgl-on .v2-hero-copy {
-    top: 68%;
-    transform: none;
+    top: 71%;
+    translate: none;
   }
 }
 

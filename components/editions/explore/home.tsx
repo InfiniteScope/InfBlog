@@ -96,7 +96,7 @@ export async function ExploreHome() {
           </p>
         </div>
 
-        <div className="relative z-10 pb-2 lg:absolute lg:right-8 lg:bottom-10 lg:w-[380px] lg:pb-0">
+        <div className="v2-hero-player relative z-10 pb-2 lg:absolute lg:right-8 lg:bottom-10 lg:pb-0">
           <MusicPlayerExpanded />
           <SectionHeading className="mt-3 justify-end">
             // EARTH_RADIO

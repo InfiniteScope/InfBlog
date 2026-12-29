@@ -1,28 +1,25 @@
 /**
  * 「月之暗面」hero 场景（WebGL，源自用户的 moonshot 复刻原型）：
  * 日食月 + 棱镜彩虹光束 + 标题折射液化 + 扫描线颗粒，全在一个
- * fragment shader 里。本模块把原型 script.js 改造成可复用场景：
- *
- * - 首页 hero：parallax = true（鼠标牵引月亮，平滑跟随）
- * - 主题转场覆盖层：parallax = false，用 setMoon() 逐帧驱动月升
- *
- * 坐标系：uv（0~1，y 向上），R 以画面高度为单位（0.13 ≈ 26% 屏高直径）。
+ * fragment shader 里。转场通过 position 读取月面和字标的位置。
+ * 坐标系为 uv（0~1，y 向上），R 以画面高度为单位。
  */
+
+import { moonLayout } from "./moon-home"
 
 export interface MoonSceneOptions {
   /** shader 内渲染的标题文字（文字纹理） */
   text: string
   /** 标题字体（canvas 2D 语法） */
   font?: string
-  /** 鼠标牵引月亮（首页用；转场覆盖层关掉、由 setMoon 驱动） */
+  /** 鼠标牵引月亮 */
   parallax?: boolean
   /** 月亮基准位置（uv）。默认 (0.44, 0.5) —— hero 文本块的标题带中心 */
   base?: { x: number; y: number }
 }
 
 export interface MoonScene {
-  /** 直接设定月亮（uv 坐标；r 可选覆盖默认半径，uv 高度单位） */
-  setMoon(x: number, y: number, r?: number): void
+  position(): { x: number; y: number; r: number; left: number }
   /** 暂停/恢复渲染（离屏时省 GPU） */
   setPaused(paused: boolean): void
   /** 手动触发重设尺寸（内部读 offsetWidth/offsetHeight；场景已用
@@ -42,6 +39,7 @@ precision highp float;
 uniform vec2 uRes;
 uniform float uTime;
 uniform vec2 uMoon;
+uniform vec3 uPrint;
 uniform float uR;
 uniform sampler2D uText;
 
@@ -65,7 +63,7 @@ float fbm(vec2 p) {
 }
 
 float textAt(vec2 tp) {
-  vec2 st = vec2(fract(tp.x), clamp(tp.y, 0.001, 0.999));
+  vec2 st = clamp(tp, vec2(0.001), vec2(0.999));
   return texture2D(uText, st).r;
 }
 
@@ -81,18 +79,18 @@ void main() {
   float aspect = uRes.x / uRes.y;
   float t = uTime;
 
-  float density = 1.05;
-  /* 窄屏（竖屏手机）按比例放大纹理采样范围，避免标题被放大到溢出 */
-  float fit = max(1.0, 0.85 / aspect);
-  vec2 tp;
-  tp.x = uv.x * aspect * density * fit + t * 0.012;
-  tp.y = (uv.y - 0.5) * 2.7 * fit + 0.5;
+  /* 按真实字宽选择唯一一份标题，横纵等比。只允许小幅呼吸，不平铺或滚出屏幕。 */
+  float density = max(0.58, max(uPrint.x / 0.745, (uPrint.x * 0.5 + uPrint.y) / (uMoon.x - 0.061)) / aspect);
+  vec2 scale = vec2(aspect, 4.0) * density;
+  // 转场中的 o 和首页的 o 共享月球中心。折射始终以该中心为参考。
+  vec2 mTP = vec2(0.5 + uPrint.y, uPrint.z);
+  vec2 tp = (uv - uMoon) * scale + mTP;
 
   vec2 warp = vec2(
     fbm(uv * 2.6 + vec2(t * 0.10, 0.0)),
     fbm(uv * 2.6 + vec2(3.7, -t * 0.08))
   ) - 0.5;
-  tp += warp * 0.07;
+  tp += warp * 0.032;
   tp.y += sin(tp.x * 9.0 + t * 1.1) * 0.006;
   tp.x += sin(uv.y * 7.0 - t * 0.7) * 0.004;
 
@@ -102,8 +100,7 @@ void main() {
   float R = uR;
 
   float inside = smoothstep(R, R * 0.82, d);
-  vec2 mTP = vec2(m.x * aspect * density * fit + t * 0.012, (m.y - 0.5) * 2.7 * fit + 0.5);
-  vec2 tpLens = mTP + (tp - mTP) * 0.55;
+  vec2 tpLens = mTP + (tp - mTP) * 0.76;
   tp = mix(tp, tpLens, inside * 0.85);
 
   float smear = 0.004 + 0.008 * fbm(uv * 3.0 + t * 0.05);
@@ -126,7 +123,7 @@ void main() {
   float glowNear = exp(-d * 2.6);
   vec3 col = textCol * vec3(0.90, 0.93, 1.0) * (0.62 + 0.7 * glowNear);
 
-  col *= 1.0 - inside * 0.88;
+  col *= 1.0 - inside * 0.74;
 
   float rim = smoothstep(0.006, 0.0, abs(d - R));
   col += vec3(0.65, 0.7, 0.8) * rim * 0.25;
@@ -177,8 +174,8 @@ void main() {
 
 /** 月亮半径（uv，画布高度单位）：窄屏按宽度约束收缩，避免手机上月球过大 */
 export function moonRadiusFor(w: number, h: number) {
-  if (!w || !h) return 0.13
-  return Math.min(0.13, (0.19 * w) / h)
+  if (!w || !h) return 0.101
+  return Math.min(0.101, (0.08 * w) / h)
 }
 
 export function createMoonScene(
@@ -224,11 +221,13 @@ export function createMoonScene(
   const uRes = gl.getUniformLocation(prog, "uRes")
   const uTime = gl.getUniformLocation(prog, "uTime")
   const uMoon = gl.getUniformLocation(prog, "uMoon")
+  const uPrint = gl.getUniformLocation(prog, "uPrint")
   const uR = gl.getUniformLocation(prog, "uR")
   const uText = gl.getUniformLocation(prog, "uText")
 
   // ---- 文字纹理：把标题画到 2D canvas 再上传 ----
   const tex = gl.createTexture()
+  let printWidth = 0, printCenter = 0
   const font = opts.font ?? '700 300px "Orbitron", "Microsoft YaHei", sans-serif'
   const buildTextTexture = () => {
     const tc = document.createElement("canvas")
@@ -240,9 +239,27 @@ export function createMoonScene(
     c2.fillRect(0, 0, tc.width, tc.height)
     c2.fillStyle = "#fff"
     c2.font = font
-    c2.textAlign = "center"
     c2.textBaseline = "middle"
-    c2.fillText(opts.text, tc.width / 2, tc.height / 2 + 10)
+    const index = opts.text.lastIndexOf("o")
+    const mark = c2.measureText("o")
+    const y = tc.height / 2 + 10
+    const centerY = y + (mark.actualBoundingBoxDescent - mark.actualBoundingBoxAscent) / 2
+    // 单独为月晕留出字距，避免折射把 l 和 g 的笔画卷进月面。
+    const left = index < 0 ? opts.text : opts.text.slice(0, index)
+    const right = index < 0 ? "" : opts.text.slice(index + 1)
+    const gap = index < 0 ? 0 : mark.width * 0.28
+    const before = c2.measureText(left).width + gap
+    const width = before + (index < 0 ? 0 : mark.width + gap + c2.measureText(right).width)
+    const x = (tc.width - width) / 2
+    const center = index < 0 ? width / 2 : before + mark.width / 2
+    printWidth = width / tc.width
+    printCenter = center / tc.width
+    gl.uniform3f(uPrint, printWidth, (center - width / 2) / tc.width, 1 - centerY / tc.height)
+    c2.fillText(left, x, y)
+    if (index >= 0) {
+      c2.fillText("o", x + before, y)
+      c2.fillText(right, x + before + mark.width + gap, y)
+    }
 
     gl.bindTexture(gl.TEXTURE_2D, tex)
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true)
@@ -253,7 +270,9 @@ export function createMoonScene(
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
   }
   buildTextTexture()
-  if (document.fonts?.ready) document.fonts.ready.then(buildTextTexture).catch(() => {})
+  document.fonts?.ready.then(() => {
+    if (!disposed) buildTextTexture()
+  }).catch(() => {})
   gl.uniform1i(uText, 0)
 
   // ---- 尺寸 ----
@@ -271,12 +290,21 @@ export function createMoonScene(
     gl.drawArrays(gl.TRIANGLES, 0, 3)
   }
 
+  const radio = canvas.parentElement?.querySelector<HTMLElement>(".v2-hero-player")
   const resize = () => {
-    const dpr = Math.min(window.devicePixelRatio || 1, 1.75)
     const w = canvas.offsetWidth
     const h = canvas.offsetHeight
     if (!w || !h) return
-    moonR = moonRadiusFor(w, h) // 窄屏收缩月球（转场引擎每帧 setMoon 覆盖，互不干扰）
+    moonR = moonRadiusFor(w, h)
+    if (!opts.base) {
+      // 月球左边约占整行的 72%。展开侧栏、短屏和窄桌面都按播放器的实际左缘收字。
+      const sideBySide = radio && radio.offsetTop < h * 0.7 && radio.offsetLeft > 0
+      const layout = moonLayout(w, h, sideBySide ? radio.offsetLeft : undefined)
+      base.x = layout.x
+      moonR = layout.r
+      moonX = targetX = base.x
+    }
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.85, Math.sqrt(3200000 / (w * h)))
     const pw = Math.round(w * dpr)
     const ph = Math.round(h * dpr)
     if (canvas.width !== pw || canvas.height !== ph) {
@@ -304,12 +332,13 @@ export function createMoonScene(
   const ro =
     typeof ResizeObserver !== "undefined" ? new ResizeObserver(resize) : null
   ro?.observe(canvas)
+  if (radio) ro?.observe(radio)
 
   const onMouseMove = (e: MouseEvent) => {
     const nx = e.clientX / window.innerWidth
     const ny = e.clientY / window.innerHeight
-    targetX = base.x + (nx - 0.5) * 0.16
-    targetY = base.y - (ny - 0.5) * 0.16
+    targetX = base.x + (nx - 0.5) * 0.052
+    targetY = base.y - (ny - 0.5) * 0.06
   }
   if (parallax && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
     window.addEventListener("mousemove", onMouseMove)
@@ -342,15 +371,15 @@ export function createMoonScene(
     if (!raf && !disposed && !paused) raf = requestAnimationFrame(frame)
   }
   ready = true
+  render(0)
   kick() // 启动渲染循环（hero 由 IO 再做暂停/恢复）
 
   return {
-    setMoon(x, y, r) {
-      moonX = x
-      moonY = y
-      targetX = x
-      targetY = y
-      if (r != null) moonR = r
+    position() {
+      // 与片元着色器的 density 一致。传递实际左缘，保证字标交接时不跳宽。
+      const aspect = canvas.width / Math.max(1, canvas.height)
+      const scale = Math.max(0.58 * aspect, printWidth / 0.745, printCenter / (moonX - 0.061))
+      return { x: moonX, y: moonY, r: moonR, left: moonX - printCenter / scale }
     },
     setPaused(v) {
       paused = v
