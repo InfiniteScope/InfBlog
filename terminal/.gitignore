@@ -1,0 +1,5 @@
+/infblog
+/infblog.exe
+/*.test
+/ssh_host_ed25519_key*
+/.preview/

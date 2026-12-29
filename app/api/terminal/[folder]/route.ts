@@ -12,9 +12,17 @@ export async function GET(
   if (slug !== null) {
     const content = await terminalBody(folder, slug)
     if (content === undefined) return new NextResponse(null, { status: 404 })
-    return NextResponse.json({ content }, {
-      headers: { "cache-control": "no-store" },
-    })
+    // 仅启用了个人离线缓存的客户端可保存公开正文，网页和匿名 SSH 默认不留副本。
+    const offline = req.headers.get("X-InfBlog-Offline") === "1"
+    return NextResponse.json(
+      { content },
+      {
+        headers: {
+          "cache-control": offline ? "private, max-age=0" : "no-store",
+          vary: "X-InfBlog-Offline",
+        },
+      }
+    )
   }
   const items = await terminalIndex(folder)
   if (!items)

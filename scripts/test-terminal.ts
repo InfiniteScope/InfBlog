@@ -108,6 +108,11 @@ test("目录不含全文，阅读时按目录与条目标识取正文", async ()
         assert.equal(res.status, 200)
         assert.equal(res.headers.get("cache-control"), "no-store")
         assert.equal(typeof (await res.json()).content, "string")
+        const personal = await fetch(url + "?slug=" + encodeURIComponent(row.id), {
+          headers: { "X-InfBlog-Offline": "1" },
+        })
+        assert.equal(personal.headers.get("cache-control"), "private, max-age=0")
+        assert.match(personal.headers.get("vary") ?? "", /X-InfBlog-Offline/i)
       }
     }
   }
