@@ -31,6 +31,8 @@ export function CoverImage({
         alt={alt}
         className={imgClassName}
         loading="lazy"
+        decoding="async"
+        fetchPriority={src.startsWith("/card-previews/") ? "low" : "auto"}
         onError={() => setFailed(true)}
       />
     </div>

@@ -12,7 +12,7 @@ import { siteConfig } from "@/lib/config"
 import { getHomeData } from "../home-data"
 import { Button } from "@/components/ui/button"
 import { CoverImage } from "@/components/ui/cover-image"
-import { preferImageVariant } from "@/lib/image-variants"
+import { preferCardPreview } from "@/lib/image-variants"
 import { MdxInline } from "@/components/ui/mdx-inline"
 import { PostDates } from "@/components/blog/post-dates"
 import { MusicPlayerExpanded } from "@/components/music/music-player-expanded"
@@ -196,7 +196,7 @@ export async function ExploreHome() {
                       </div>
                       {featured.coverImage && (
                         <CoverImage
-                          src={preferImageVariant(featured.coverImage)}
+                          src={preferCardPreview(featured.coverImage)}
                           alt={featured.title}
                           containerClassName="relative aspect-[16/10] w-full overflow-hidden rounded-md"
                           imgClassName="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"

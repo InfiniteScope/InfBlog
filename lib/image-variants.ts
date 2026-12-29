@@ -32,3 +32,16 @@ export function preferImageVariant(src: string): string {
   const base = match[1]
   return hasVariant(`${base}.webp`) ? `/uploads/${base}.webp` : src
 }
+
+// 只用于首页卡片。详情页仍使用原有的高分辨率封面。
+export function preferCardPreview(src: string): string {
+  const name = /^\/uploads\/([a-z0-9_-]+\.(?:png|jpe?g|webp))$/i.exec(src)?.[1]
+  if (
+    name &&
+    fs.existsSync(
+      path.join(process.cwd(), "public", "card-previews", name + ".webp")
+    )
+  )
+    return "/card-previews/" + name + ".webp"
+  return preferImageVariant(src)
+}

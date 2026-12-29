@@ -13,7 +13,7 @@ import { siteConfig } from "@/lib/config"
 import { getHomeData } from "../home-data"
 import { Button } from "@/components/ui/button"
 import { CoverImage } from "@/components/ui/cover-image"
-import { preferImageVariant } from "@/lib/image-variants"
+import { preferCardPreview } from "@/lib/image-variants"
 import { MdxInline } from "@/components/ui/mdx-inline"
 import { PostDates } from "@/components/blog/post-dates"
 import { MusicPlayerExpanded } from "@/components/music/music-player-expanded"
@@ -79,7 +79,7 @@ export async function ClassicHome() {
                       >
                         {post.coverImage && (
                           <CoverImage
-                            src={preferImageVariant(post.coverImage)}
+                            src={preferCardPreview(post.coverImage)}
                             alt={post.title}
                             containerClassName="relative aspect-video w-full shrink-0 overflow-hidden sm:aspect-square sm:w-40"
                             imgClassName="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
