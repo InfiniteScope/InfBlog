@@ -225,26 +225,31 @@ export function MusicProvider({ children }: { children: ReactNode }) {
     const onPlay = () => setIsPlaying(true)
     const onPause = () => setIsPlaying(false)
 
-    // Throttle current time updates to avoid re-rendering on every audio frame.
-    const interval = setInterval(() => {
-      setCurrentTime(audio.currentTime)
-    }, 150)
-
+    // 暂停或尚未绑定媒体源时无需轮询。
+    const onTimeUpdate = () => {
+      if (audio.hasAttribute("src")) setCurrentTime(audio.currentTime)
+    }
+    audio.addEventListener("timeupdate", onTimeUpdate)
     audio.addEventListener("loadedmetadata", onLoadedMetadata)
     audio.addEventListener("ended", onEnded)
     audio.addEventListener("play", onPlay)
     audio.addEventListener("pause", onPause)
 
-    audio.src = currentTrack.src
-    audio.load()
+    // 歌单已经提供时长。只有明确播放或正在切歌时才绑定媒体源，
+    // 避免浏览器为了读取 MP3 元数据而提前下载数 MB。
     setCurrentTime(0)
-    setDuration(0)
+    setDuration(currentTrack.durationSeconds || 0)
     if (isPlaying) {
+      audio.src = currentTrack.src
       audio.play().catch(() => setIsPlaying(false))
+    } else if (audio.hasAttribute("src")) {
+      audio.pause()
+      audio.removeAttribute("src")
+      audio.load()
     }
 
     return () => {
-      clearInterval(interval)
+      audio.removeEventListener("timeupdate", onTimeUpdate)
       audio.removeEventListener("loadedmetadata", onLoadedMetadata)
       audio.removeEventListener("ended", onEnded)
       audio.removeEventListener("play", onPlay)
@@ -364,12 +369,17 @@ export function MusicProvider({ children }: { children: ReactNode }) {
       audio.pause()
     } else {
       yieldArticleOverride()
-      audio.play().catch(() => {})
+      if (!audio.hasAttribute("src")) {
+        audio.src = currentTrack.src
+        if (currentTime > 0) audio.currentTime = currentTime
+      }
+      audio.play().catch(() => setIsPlaying(false))
     }
   }
 
   const playTrack = (index: number) => {
     if (index < 0 || index >= tracks.length) return
+    if (index === currentIndex && !isPlaying) return togglePlay()
     yieldArticleOverride()
     setCurrentIndex(index)
     setIsPlaying(true)
@@ -377,6 +387,7 @@ export function MusicProvider({ children }: { children: ReactNode }) {
 
   const next = () => {
     if (tracks.length === 0) return
+    if (tracks.length === 1 && !isPlaying) return togglePlay()
     yieldArticleOverride()
     setCurrentIndex((i) => (i + 1) % tracks.length)
     setIsPlaying(true)
@@ -384,6 +395,7 @@ export function MusicProvider({ children }: { children: ReactNode }) {
 
   const prev = () => {
     if (tracks.length === 0) return
+    if (tracks.length === 1 && !isPlaying) return togglePlay()
     yieldArticleOverride()
     setCurrentIndex((i) => (i - 1 + tracks.length) % tracks.length)
     setIsPlaying(true)
@@ -406,7 +418,7 @@ export function MusicProvider({ children }: { children: ReactNode }) {
   const seek = (time: number) => {
     const audio = audioRef.current
     if (!audio) return
-    audio.currentTime = time
+    if (audio.hasAttribute("src")) audio.currentTime = time
     setCurrentTime(time)
   }
 
@@ -483,7 +495,7 @@ export function MusicProvider({ children }: { children: ReactNode }) {
         releaseOverride,
       }}
     >
-      <audio ref={audioRef} preload="metadata" />
+      <audio ref={audioRef} preload="none" />
       {children}
     </MusicContext.Provider>
   )

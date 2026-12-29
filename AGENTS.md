@@ -85,6 +85,10 @@
 - **书签提示的宽度与排版**：底部 `Toaster` 设了 `--width: 430px`（见 app/layout.tsx）。默认 356px 扣掉图标（16）与两个按钮后**文本区只剩 147px**，描述会折成「…要跳回上次的 / 位置吗？」；430px 下文本区 221px、描述单行。375px 窄屏仍会折成 2 行但不溢出屏幕。
 - **书签提示的进度条**：`components/blog/bookmark-prompt.tsx` 的 `CountdownBar` 是 sonner `description` 里的一棵 React 元素（`<span data-bm-countdown>`），时长由 `useId` 作用域的 `<style>` 注入 `--bookmark-prompt-ms`（在 effect 里注入，确保"设好变量"发生在"动画起跑"之前，否则条会先按默认时长跑）。卡片在 hover 时被 sonner 标记为 `data-expanded=true`，所以"桥"的隐藏规则必须写 `[data-expanded="true"]` 且加 `!important`（用 `background: transparent` 而非 `display: none`，保留 `height: calc(var(--gap)+1px)` 的占位以免与相邻 toast 重叠）。
 
+## 当前状态（2026-12-30 播放器带宽）
+
+- 仅歌单和封面可随首页加载，音频在点击播放或切换播放曲目时绑定，暂停与主题切换不重新载入。不要在歌单返回时给 audio 赋 src 或调用 load，浏览器在 preload=metadata 时也可能预取数 MB，影响转场脚本与 RSC 响应。
+
 ## 当前状态（2026-12-30 首页卡片）
 
 - 首页文章卡片优先使用 `public/card-previews/` 中的 WebP 缩略图，详情页保留原显示逻辑。发布时在服务器有线上原文和上传的隔离目录执行 `node scripts/build-card-previews.mjs`，先生成再构建并启用。脚本仅新增衍生图，不改上传或文章，已存在的预览跳过，缺图或预览不更小时使用旧逻辑。后续新封面可在服务器补跑脚本并重启博客，禁止把开发机的预览或上传目录覆盖线上。
