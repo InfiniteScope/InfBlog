@@ -16,8 +16,8 @@ interface ResourceBrowserProps {
 export function ResourceBrowser({ allTags }: ResourceBrowserProps) {
   const router = useRouter()
   const params = useSearchParams()
-  const q = params.get("q") ?? ""
-  const tag = params.get("tag") ?? ""
+  const q = params?.get("q") ?? ""
+  const tag = params?.get("tag") ?? ""
   const [kw, setKw] = useState(q)
 
   const apply = (nextTag?: string, nextQ?: string) => {

@@ -14,7 +14,17 @@ import {
 
 // 只有显式打开主题链接才保存选择，预取和站内的 RSC 刷新沿用现有 Cookie。
 function withUi(req: NextRequest) {
-  const ui = parseUiTheme(req.nextUrl.searchParams.get("ui"))
+  if (req.nextUrl.pathname === "/terminal") return NextResponse.next()
+  const requested = req.nextUrl.searchParams.get("ui")
+  if (
+    requested === "terminal" &&
+    req.nextUrl.pathname === "/" &&
+    req.method === "GET" &&
+    !req.headers.has("rsc")
+  ) {
+    return NextResponse.redirect(new URL("/terminal", req.nextUrl))
+  }
+  const ui = parseUiTheme(requested)
   if (
     !ui ||
     req.method !== "GET" ||

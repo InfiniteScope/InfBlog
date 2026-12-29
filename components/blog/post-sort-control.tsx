@@ -58,7 +58,7 @@ export function PostSortControl({ metric, order }: PostSortControlProps) {
 
   const apply = (nextMetric: SortMetric, nextOrder: SortOrder) => {
     // 保留其他查询参数（如 tag 筛选）
-    const params = new URLSearchParams(searchParams.toString())
+    const params = new URLSearchParams(searchParams?.toString())
     if (nextMetric !== DEFAULT_SORT) params.set("sort", nextMetric)
     else params.delete("sort")
     if (nextOrder !== DEFAULT_ORDER) params.set("order", nextOrder)

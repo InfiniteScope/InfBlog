@@ -239,7 +239,7 @@ export function FriendReader({
   now: number
 }) {
   const params = useSearchParams()
-  const directory = params.get("view") === "sites"
+  const directory = params?.get("view") === "sites"
   const [source, setSource] = useState(0)
   const [days, setDays] = useState(0)
   const [onePerSite, setOnePerSite] = useState(false)

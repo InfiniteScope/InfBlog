@@ -13,7 +13,7 @@ export function LoginReturnTracker() {
   const pathname = usePathname()
 
   useEffect(() => {
-    if (pathname === "/login" || pathname === "/register") return
+    if (!pathname || pathname === "/login" || pathname === "/register") return
     try {
       sessionStorage.setItem(RETURN_KEY, pathname)
     } catch {

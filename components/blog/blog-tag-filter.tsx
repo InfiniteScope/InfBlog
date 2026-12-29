@@ -14,10 +14,10 @@ interface BlogTagFilterProps {
 export function BlogTagFilter({ tags }: BlogTagFilterProps) {
   const router = useRouter()
   const params = useSearchParams()
-  const active = params.get("tag") ?? ""
+  const active = params?.get("tag") ?? ""
 
   const apply = (next?: string) => {
-    const sp = new URLSearchParams(params.toString())
+    const sp = new URLSearchParams(params?.toString())
     if (next) sp.set("tag", next)
     else sp.delete("tag")
     const query = sp.toString()

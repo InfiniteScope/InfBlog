@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect } from "react"
-import { Check } from "lucide-react"
+import { Check, ArrowUpRight, Terminal } from "lucide-react"
 
 import {
   Dialog,
@@ -83,7 +83,7 @@ export function AppearanceSettings({
 
         {/* 界面主题：经典 / 探索（专属编排转场） */}
         <div className="space-y-2 pt-2">
-          <p className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
+          <p className="font-mono text-[10px] tracking-widest text-muted-foreground uppercase">
             // 界面主题
           </p>
           <div className="grid grid-cols-2 gap-3">
@@ -122,11 +122,24 @@ export function AppearanceSettings({
               </button>
             ))}
           </div>
+          <a
+            href="/terminal"
+            className="flex items-center gap-3 rounded-xl border bg-card/50 p-3 hover:bg-accent/10"
+          >
+            <Terminal className="size-5 text-accent" />
+            <span className="flex-1">
+              <span className="block font-medium">终端</span>
+              <span className="block text-xs text-muted-foreground">
+                用方向键或命令浏览，退出后回到当前主题
+              </span>
+            </span>
+            <ArrowUpRight className="size-4 text-muted-foreground" />
+          </a>
         </div>
 
         {/* 背景效果 */}
         <div className="space-y-2 pt-2">
-          <p className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
+          <p className="font-mono text-[10px] tracking-widest text-muted-foreground uppercase">
             // 背景效果
           </p>
           <div className="grid gap-3">
@@ -149,9 +162,7 @@ export function AppearanceSettings({
                       : "border-muted-foreground"
                   )}
                 >
-                  {background === option.value && (
-                    <Check className="h-3 w-3" />
-                  )}
+                  {background === option.value && <Check className="h-3 w-3" />}
                 </div>
                 <div>
                   <p className="font-medium">{option.label}</p>
