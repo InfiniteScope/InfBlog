@@ -1,13 +1,11 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { use, useEffect, useState } from "react"
 import Link from "next/link"
 import { motion } from "motion/react"
-import ReactMarkdown from "react-markdown"
 import { ArrowRight, ExternalLink, Newspaper, Sparkles } from "lucide-react"
 
-import type { Update } from "@/lib/updates"
-import type { Digest } from "@/lib/digest"
+import type { HomeUpdate as Update, HomeDigest as Digest } from "@/components/editions/home-data"
 import { formatDateTime } from "@/lib/format-date"
 import { cn } from "@/lib/utils"
 
@@ -15,14 +13,15 @@ const ROTATE_MS = 2 * 60 * 1000
 
 interface TimelineWidgetProps {
   updates: Update[]
-  digest: Digest | null
+  digestPromise: Promise<Digest | null>
 }
 
 /**
  * 首页 LATEST_UPDATES 部件：科技快讯 / 网站动态 双模式。
  * 默认科技快讯；右上方切换按钮；每 2 分钟自动轮换（手动切换会重置计时）。
  */
-export function TimelineWidget({ updates, digest }: TimelineWidgetProps) {
+export function TimelineWidget({ updates, digestPromise }: TimelineWidgetProps) {
+  const digest = use(digestPromise)
   const [mode, setMode] = useState<"tech" | "site">(digest ? "tech" : "site")
 
   useEffect(() => {
@@ -89,7 +88,7 @@ export function TimelineWidget({ updates, digest }: TimelineWidgetProps) {
 function TechFeed({ digest }: { digest: Digest }) {
   return (
     <div className="space-y-3">
-      <Link
+      <Link prefetch={false}
         href={`/digest/${digest.date}/${digest.period}`}
         className="block rounded-xl border border-border bg-card/50 p-3 transition-colors hover:border-accent/40 hover:bg-card"
       >
@@ -105,7 +104,7 @@ function TechFeed({ digest }: { digest: Digest }) {
       </Link>
 
       <ul className="space-y-2">
-        {digest.items.slice(0, 5).map((item) => (
+        {digest.items.map((item) => (
           <li
             key={item.url}
             className="flex items-start gap-2 text-sm leading-snug"
@@ -126,7 +125,7 @@ function TechFeed({ digest }: { digest: Digest }) {
         ))}
       </ul>
 
-      <Link
+      <Link prefetch={false}
         href="/digest"
         className="inline-flex items-center gap-1 font-mono text-xs text-muted-foreground transition-colors hover:text-accent"
       >
@@ -171,7 +170,7 @@ function SiteTimeline({ updates }: { updates: Update[] }) {
               </p>
             )}
             <div className="space-y-2 text-sm leading-relaxed [&_a]:text-primary [&_a]:underline [&_a]:underline-offset-4 [&_code]:rounded [&_code]:bg-muted [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_ol]:ml-5 [&_ol]:list-decimal [&_p]:leading-relaxed [&_ul]:ml-5 [&_ul]:list-disc">
-              <ReactMarkdown>{update.content}</ReactMarkdown>
+              {update.content}
             </div>
           </div>
         </motion.div>

@@ -1,3 +1,4 @@
+import { Suspense } from "react"
 import Link from "next/link"
 import { ArrowUpRight } from "lucide-react"
 
@@ -124,7 +125,7 @@ export async function ExploreHome() {
                 </h2>
               </div>
               <Button variant="ghost" size="sm" asChild>
-                <Link href="/blog">查看全部</Link>
+                <Link prefetch={false} href="/blog">查看全部</Link>
               </Button>
             </div>
           </Reveal>
@@ -138,7 +139,7 @@ export async function ExploreHome() {
               {featured && (
                 <Reveal>
                   <article className="group v2-row">
-                    <Link
+                    <Link prefetch={false}
                       href={`/blog/${featured.slug}`}
                       className={cn(
                         "grid min-w-0 grid-cols-[minmax(0,1fr)] gap-8 py-10",
@@ -209,7 +210,7 @@ export async function ExploreHome() {
               {latestPosts.map((post, i) => (
                 <Reveal key={post.slug} delay={Math.min(i * 0.06, 0.3)}>
                   <article className="group v2-row">
-                    <Link
+                    <Link prefetch={false}
                       href={`/blog/${post.slug}`}
                       className={cn(
                         "flex items-center gap-5 py-5 sm:gap-8",
@@ -299,7 +300,19 @@ export async function ExploreHome() {
             </div>
           </Reveal>
           <Reveal delay={0.08}>
-            <UpdatesStrip updates={latestUpdates} digest={digest} />
+            <Suspense
+              fallback={
+                <div
+                  role="status"
+                  className="text-sm text-muted-foreground"
+                  style={{ minHeight: 190 }}
+                >
+                  正在读取动态…
+                </div>
+              }
+            >
+              <UpdatesStrip updates={latestUpdates} digestPromise={digest} />
+            </Suspense>
           </Reveal>
         </section>
 

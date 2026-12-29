@@ -7,13 +7,29 @@ const scenes = new WeakMap<
   { position(): Position; sync(): void }
 >()
 let covered = false
+let transitioning = false
+
+function syncMoon() {
+  const canvas = document.querySelector<HTMLCanvasElement>("#hero-moon-canvas")
+  if (canvas) scenes.get(canvas)?.sync()
+}
+
+// 转场期间仍需提供清晰的首帧，直到遮罩离开才恢复标题滚动。
+export function setMoonTransitioning(value: boolean) {
+  if (transitioning === value) return
+  transitioning = value
+  syncMoon()
+}
+
+export function isMoonTransitioning() {
+  return transitioning
+}
 
 // 过场可能先于 WebGL 画布挂载。可见性和遮挡状态必须同时满足才恢复逐帧绘制。
 export function setMoonCovered(value: boolean) {
   if (covered === value) return
   covered = value
-  const canvas = document.querySelector<HTMLCanvasElement>("#hero-moon-canvas")
-  if (canvas) scenes.get(canvas)?.sync()
+  syncMoon()
 }
 
 export function registerMoon(canvas: HTMLCanvasElement, scene: HeroScene) {

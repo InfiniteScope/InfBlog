@@ -1,3 +1,4 @@
+import { Suspense } from "react"
 import Link from "next/link"
 import { Clock, Image as ImageIcon, Tag, Type, Eye } from "lucide-react"
 
@@ -60,7 +61,7 @@ export async function ClassicHome() {
             <div className="flex items-center justify-between">
               <h2 className="font-display text-2xl tracking-tight">最新文章</h2>
               <Button variant="ghost" size="sm" asChild>
-                <Link href="/blog">查看全部</Link>
+                <Link prefetch={false} href="/blog">查看全部</Link>
               </Button>
             </div>
             {classicPosts.length === 0 ? (
@@ -72,7 +73,7 @@ export async function ClassicHome() {
                 {classicPosts.map((post) => (
                   <StaggerItem key={post.slug} className="min-w-0">
                     <article className="group overflow-hidden rounded-xl border border-border bg-card/50 transition-colors hover:bg-card">
-                      <Link
+                      <Link prefetch={false}
                         href={`/blog/${post.slug}`}
                         className="flex flex-col sm:flex-row-reverse"
                       >
@@ -141,7 +142,19 @@ export async function ClassicHome() {
         <div className="flex min-w-0 flex-col gap-8 lg:col-start-2 lg:row-start-1">
           <MusicPlayerExpanded />
           <ViewsCard />
-          <TimelineWidget updates={latestUpdates} digest={digest} />
+          <Suspense
+            fallback={
+              <div
+                role="status"
+                className="text-sm text-muted-foreground"
+                style={{ minHeight: 420 }}
+              >
+                正在读取动态…
+              </div>
+            }
+          >
+            <TimelineWidget updates={latestUpdates} digestPromise={digest} />
+          </Suspense>
           <TagsWidget posts={posts} />
           <StatsWidget posts={posts} lastUpdate={lastUpdateLabel} />
         </div>

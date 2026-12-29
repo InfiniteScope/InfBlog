@@ -5,7 +5,7 @@
  * 坐标系为 uv（0~1，y 向上），R 以画面高度为单位。
  */
 
-import { moonLayout } from "./moon-home"
+import { isMoonTransitioning, moonLayout } from "./moon-home"
 
 export interface MoonSceneOptions {
   /** shader 内渲染的标题文字（文字纹理） */
@@ -38,6 +38,7 @@ const FRAG = `
 precision highp float;
 uniform vec2 uRes;
 uniform float uTime;
+uniform float uScroll;
 uniform vec2 uMoon;
 uniform vec3 uPrint;
 uniform float uR;
@@ -63,7 +64,7 @@ float fbm(vec2 p) {
 }
 
 float textAt(vec2 tp) {
-  vec2 st = clamp(tp, vec2(0.001), vec2(0.999));
+  vec2 st = vec2(fract(tp.x), clamp(tp.y, 0.001, 0.999));
   return texture2D(uText, st).r;
 }
 
@@ -79,51 +80,52 @@ void main() {
   float aspect = uRes.x / uRes.y;
   float t = uTime;
 
-  /* 按真实字宽选择唯一一份标题，横纵等比。只允许小幅呼吸，不平铺或滚出屏幕。 */
+  /* 按真实字宽等比缩放，首帧将 o 对齐月心，随后向左循环滚动。 */
   float density = max(0.58, max(uPrint.x / 0.745, (uPrint.x * 0.5 + uPrint.y) / (uMoon.x - 0.061)) / aspect);
   vec2 scale = vec2(aspect, 4.0) * density;
   // 转场中的 o 和首页的 o 共享月球中心。折射始终以该中心为参考。
   vec2 mTP = vec2(0.5 + uPrint.y, uPrint.z);
   vec2 tp = (uv - uMoon) * scale + mTP;
 
-  vec2 warp = vec2(
-    fbm(uv * 2.6 + vec2(t * 0.10, 0.0)),
-    fbm(uv * 2.6 + vec2(3.7, -t * 0.08))
-  ) - 0.5;
-  tp += warp * 0.032;
-  tp.y += sin(tp.x * 9.0 + t * 1.1) * 0.006;
-  tp.x += sin(uv.y * 7.0 - t * 0.7) * 0.004;
-
   vec2 m = uMoon;
   vec2 dvec = (uv - m) * vec2(aspect, 1.0);
   float d = length(dvec);
   float R = uR;
 
-  float inside = smoothstep(R, R * 0.82, d);
-  vec2 tpLens = mTP + (tp - mTP) * 0.76;
-  tp = mix(tp, tpLens, inside * 0.85);
+  float inside = 1.0 - smoothstep(R * 0.82, R, d);
+  float lens = mix(1.0, 0.76, inside * 0.85);
+  float textY = mTP.y + (tp.y - mTP.y) * lens;
+  vec3 col = vec3(0.0);
+  // 纵向扰动上限 0.016 + 0.006，色散至多 0.0043。空白带不计算三组噪声和五次纹理采样。
+  if (textY > -0.03 && textY < 1.03) {
+    vec2 warp = vec2(
+      fbm(uv * 2.6 + vec2(t * 0.10, 0.0)),
+      fbm(uv * 2.6 + vec2(3.7, -t * 0.08))
+    ) - 0.5;
+    tp += warp * 0.032;
+    tp.y += sin(tp.x * 9.0 + t * 1.1) * 0.006;
+    tp.x += sin(uv.y * 7.0 - t * 0.7) * 0.004;
+    tp = mTP + (tp - mTP) * lens;
+    // 折射后统一平移，镜内外同速，回绕时不改变纵向波纹。
+    tp.x += uScroll;
 
-  float smear = 0.004 + 0.008 * fbm(uv * 3.0 + t * 0.05);
-  float m0 = textAt(tp);
-  float mL = textAt(tp + vec2(smear, 0.0));
-  float mR = textAt(tp - vec2(smear, 0.0));
-  float mask = (m0 * 2.0 + mL + mR) * 0.25;
-
-  vec2 ca = (d > 0.0001) ? (dvec / d) : vec2(0.0);
-  float caStr = 0.0008 + 0.0035 * exp(-d * 3.5);
-  vec3 textCol = vec3(
-    textAt(tp + ca * caStr) * 0.6 + mask * 0.4,
-    mask,
-    textAt(tp - ca * caStr) * 0.6 + mask * 0.4
-  );
-
-  float stripes = 0.78 + 0.22 * sin(gl_FragCoord.y * 2.1);
-  textCol *= stripes;
-
-  float glowNear = exp(-d * 2.6);
-  vec3 col = textCol * vec3(0.90, 0.93, 1.0) * (0.62 + 0.7 * glowNear);
-
-  col *= 1.0 - inside * 0.74;
+    float smear = 0.004 + 0.008 * fbm(uv * 3.0 + t * 0.05);
+    float m0 = textAt(tp);
+    float mL = textAt(tp + vec2(smear, 0.0));
+    float mR = textAt(tp - vec2(smear, 0.0));
+    float mask = (m0 * 2.0 + mL + mR) * 0.25;
+    vec2 ca = (d > 0.0001) ? (dvec / d) : vec2(0.0);
+    float caStr = 0.0008 + 0.0035 * exp(-d * 3.5);
+    vec3 textCol = vec3(
+      textAt(tp + ca * caStr) * 0.6 + mask * 0.4,
+      mask,
+      textAt(tp - ca * caStr) * 0.6 + mask * 0.4
+    );
+    textCol *= 0.78 + 0.22 * sin(gl_FragCoord.y * 2.1);
+    float glowNear = exp(-d * 2.6);
+    col = textCol * vec3(0.90, 0.93, 1.0) * (0.62 + 0.7 * glowNear);
+    col *= 1.0 - inside * 0.74;
+  }
 
   float rim = smoothstep(0.006, 0.0, abs(d - R));
   col += vec3(0.65, 0.7, 0.8) * rim * 0.25;
@@ -178,10 +180,11 @@ export function moonRadiusFor(w: number, h: number) {
   return Math.min(0.101, (0.08 * w) / h)
 }
 
-export function createMoonScene(
+export async function createMoonScene(
   canvas: HTMLCanvasElement,
-  opts: MoonSceneOptions
-): MoonScene | null {
+  opts: MoonSceneOptions,
+  signal: AbortSignal
+): Promise<MoonScene | null> {
   const gl = canvas.getContext("webgl", { antialias: false, alpha: false })
   if (!gl) return null
 
@@ -190,11 +193,6 @@ export function createMoonScene(
     if (!s) return null
     gl.shaderSource(s, src)
     gl.compileShader(s)
-    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
-      console.error("moon-scene shader:", gl.getShaderInfoLog(s))
-      gl.deleteShader(s)
-      return null
-    }
     return s
   }
 
@@ -206,8 +204,23 @@ export function createMoonScene(
   if (!prog) return null
   gl.attachShader(prog, vs)
   gl.attachShader(prog, fs)
+  // 一次提交编译与链接。支持异步编译时，让浏览器在等待 GPU 的同时继续画转场。
+  const parallel = gl.getExtension("KHR_parallel_shader_compile")
   gl.linkProgram(prog)
-  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return null
+  gl.deleteShader(vs)
+  gl.deleteShader(fs)
+  const until = performance.now() + 2400
+  do {
+    await new Promise<void>((done) => requestAnimationFrame(() => done()))
+    if (signal.aborted || gl.isContextLost() || performance.now() > until) {
+      gl.deleteProgram(prog)
+      return null
+    }
+  } while (parallel && !gl.getProgramParameter(prog, parallel.COMPLETION_STATUS_KHR))
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+    gl.deleteProgram(prog)
+    return null
+  }
   gl.useProgram(prog)
 
   // 全屏三角形
@@ -220,6 +233,7 @@ export function createMoonScene(
 
   const uRes = gl.getUniformLocation(prog, "uRes")
   const uTime = gl.getUniformLocation(prog, "uTime")
+  const uScroll = gl.getUniformLocation(prog, "uScroll")
   const uMoon = gl.getUniformLocation(prog, "uMoon")
   const uPrint = gl.getUniformLocation(prog, "uPrint")
   const uR = gl.getUniformLocation(prog, "uR")
@@ -270,9 +284,6 @@ export function createMoonScene(
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
   }
   buildTextTexture()
-  document.fonts?.ready.then(() => {
-    if (!disposed) buildTextTexture()
-  }).catch(() => {})
   gl.uniform1i(uText, 0)
 
   // ---- 尺寸 ----
@@ -280,14 +291,17 @@ export function createMoonScene(
      侧边栏收起等布局过渡的中间帧会闪黑。所以每次实际改尺寸后
      用上一帧参数同步重绘一次（场景未就绪/暂停/已销毁时跳过）。 */
   let ready = false
+  let needsPaint = true
   let lastT = 0
 
-  const render = (t: number) => {
+  const render = () => {
     gl.uniform2f(uRes, canvas.width, canvas.height)
-    gl.uniform1f(uTime, t)
+    gl.uniform1f(uTime, lastT)
+    gl.uniform1f(uScroll, (lastT * 0.012) % 1)
     gl.uniform2f(uMoon, moonX, moonY)
     gl.uniform1f(uR, moonR)
     gl.drawArrays(gl.TRIANGLES, 0, 3)
+    needsPaint = false
   }
 
   const radio = canvas.parentElement?.querySelector<HTMLElement>(".v2-hero-player")
@@ -311,7 +325,8 @@ export function createMoonScene(
       canvas.width = pw
       canvas.height = ph
       gl.viewport(0, 0, pw, ph)
-      if (ready && !paused && !disposed) render(lastT)
+      needsPaint = true
+      if (ready && !paused && !disposed) render()
     }
   }
 
@@ -334,21 +349,21 @@ export function createMoonScene(
   ro?.observe(canvas)
   if (radio) ro?.observe(radio)
 
+  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)")
   const onMouseMove = (e: MouseEvent) => {
+    if (reduce.matches || paused || isMoonTransitioning()) return
     const nx = e.clientX / window.innerWidth
     const ny = e.clientY / window.innerHeight
     targetX = base.x + (nx - 0.5) * 0.052
     targetY = base.y - (ny - 0.5) * 0.06
   }
-  if (parallax && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-    window.addEventListener("mousemove", onMouseMove)
-  }
+  if (parallax) window.addEventListener("mousemove", onMouseMove)
 
   // ---- 渲染循环（离屏/零尺寸时暂停）----
   let raf = 0
   let paused = false
   let disposed = false
-  const t0 = performance.now()
+  let previous: number | null = null
 
   const frame = (now: number) => {
     raf = 0
@@ -358,44 +373,68 @@ export function createMoonScene(
       raf = requestAnimationFrame(frame)
       return
     }
-    const t = (now - t0) / 1000
-    lastT = t
+    // 只累计实际播放时间。离屏、转场和长帧都不会让文字突然跳到远处。
+    const dt = previous === null ? 0 : Math.min(64, Math.max(0, now - previous))
+    previous = now
+    lastT += dt / 1000
     if (parallax) {
-      moonX += (targetX - moonX) * 0.045
-      moonY += (targetY - moonY) * 0.045
+      const follow = 1 - Math.pow(0.955, dt * 0.06)
+      moonX += (targetX - moonX) * follow
+      moonY += (targetY - moonY) * follow
     }
-    render(t)
+    render()
     raf = requestAnimationFrame(frame)
   }
-  const kick = () => {
-    if (!raf && !disposed && !paused) raf = requestAnimationFrame(frame)
+  const sync = () => {
+    if (disposed) return
+    const visible = !paused && !document.hidden
+    // 被遮罩盖住时尺寸、字体可能已经变化，恢复可见时先补绘一帧再交接。
+    if (visible && needsPaint) render()
+    if (!visible || reduce.matches || isMoonTransitioning()) {
+      if (raf) cancelAnimationFrame(raf)
+      raf = 0
+      previous = null
+    } else if (!raf) {
+      raf = requestAnimationFrame(frame)
+    }
   }
   ready = true
-  render(0)
-  kick() // 启动渲染循环（hero 由 IO 再做暂停/恢复）
+  document.addEventListener("visibilitychange", sync)
+  reduce.addEventListener("change", sync)
+  sync()
+
+  // 已就绪的标题字体只上传一次，其他字体加载完成无需重建 2048 × 512 纹理。
+  if (document.fonts && !document.fonts.check(font, opts.text)) {
+    document.fonts.load(font, opts.text).then((faces) => {
+      if (disposed || !faces.length) return
+      buildTextTexture()
+      needsPaint = true
+      sync()
+    }).catch(() => {})
+  }
 
   return {
     position() {
-      // 与片元着色器的 density 一致。传递实际左缘，保证字标交接时不跳宽。
+      // 交接用首帧字宽，滚动回绕时保持月心到字标左缘的间距不变。
       const aspect = canvas.width / Math.max(1, canvas.height)
       const scale = Math.max(0.58 * aspect, printWidth / 0.745, printCenter / (moonX - 0.061))
       return { x: moonX, y: moonY, r: moonR, left: moonX - printCenter / scale }
     },
     setPaused(v) {
       paused = v
-      if (v) {
-        if (raf) cancelAnimationFrame(raf)
-        raf = 0
-      } else {
-        kick()
-      }
+      sync()
     },
     resize,
     dispose() {
       disposed = true
       ro?.disconnect()
+      document.removeEventListener("visibilitychange", sync)
+      reduce.removeEventListener("change", sync)
       window.removeEventListener("mousemove", onMouseMove)
       if (raf) cancelAnimationFrame(raf)
+      gl.deleteBuffer(buf)
+      gl.deleteTexture(tex)
+      gl.deleteProgram(prog)
       /* 不调用 loseContext：React StrictMode 双挂载会复用同一 canvas 的
          同一上下文，先丢再取会拿到 lost context（编译静默失败）。
          上下文随 canvas 元素本身回收。 */

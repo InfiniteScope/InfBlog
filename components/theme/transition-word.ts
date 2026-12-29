@@ -1,5 +1,10 @@
-import { getMoonHome, setMoonCovered } from "./moon-home"
-import { drawEclipse } from "./transition-orbit"
+import { getMoonHome, setMoonCovered, setMoonTransitioning } from "./moon-home"
+import { drawEclipse, moonTexture, lights, makeLight } from "./transition-orbit"
+
+export function warmTransition() {
+  moonTexture()
+  lights()
+}
 
 type Callbacks = {
   onSwap(): void
@@ -66,6 +71,8 @@ function measure(ctx: CanvasRenderingContext2D, enter: boolean) {
   }
 }
 
+let fieldMap: { key: string; tile: HTMLCanvasElement } | undefined
+
 type Title = NonNullable<ReturnType<typeof measure>>
 
 // 同一条时间线，0 是纸面，1 是夜空。光线横穿字标时逐像素反相，
@@ -78,38 +85,56 @@ function paper(
   t: number,
   moon: Moon
 ) {
-  const opacity = smooth(t, 0.01, 0.265) * (1 - smooth(t, 0.828, 0.993))
+  const opacity = smooth(t, 0.01, 0.215) * (1 - smooth(t, 0.875, 0.997))
   if (opacity <= 0) return
   ctx.save()
   ctx.globalAlpha = opacity
   // 按斜线在整个视口的投影计算起止位置，竖屏右下角也能完整进入夜色。
   const slope = Math.min(0.34, (w / h) * 0.42)
   const band = (w + h * slope) * 0.36
-  const dx = band / (1 + slope * slope)
-  const x = mix(-band, w + h * slope, smooth(t, 0.3, 0.645))
-  const field = ctx.createLinearGradient(x, 0, x + dx, slope * dx)
-  field.addColorStop(0, "#06070b")
-  field.addColorStop(0.23, "#121b2b")
-  field.addColorStop(0.48, a.night ? "#1a2835" : "#586b82")
-  field.addColorStop(0.72, a.night ? "#1c2c2f" : "#e0ecf7")
-  field.addColorStop(1, a.paper)
-  ctx.fillStyle = field
-  ctx.fillRect(0, 0, w, h)
+  const span = w + h * slope
+  const normal = Math.hypot(1, slope)
+  const x = mix(-band, span, smooth(t, 0.3, 0.645))
+  const key = String(a.night) + a.paper
+  if (fieldMap?.key !== key) {
+    fieldMap = {
+      key,
+      tile: makeLight(
+        [
+          [0, "#06070b"],
+          [0.23, "#121b2b"],
+          [0.48, a.night ? "#1a2835" : "#586b82"],
+          [0.72, a.night ? "#1c2c2f" : "#e0ecf7"],
+          [1, a.paper],
+        ],
+        false,
+        1 / 2.36
+      ),
+    }
+  }
+  ctx.save()
+  ctx.translate(x, 0)
+  ctx.rotate(Math.atan(slope))
+  const edge = h + w * slope * 2
+  ctx.drawImage(
+    fieldMap.tile,
+    -span / normal,
+    -edge,
+    (2 * span + band) / normal,
+    2 * edge
+  )
+  ctx.restore()
   const night = smooth(t, 0.45, 0.67)
   if (night > 0) {
     ctx.globalAlpha = opacity * night
-    const halo = ctx.createRadialGradient(
-      moon.cx,
-      moon.cy,
-      0,
-      moon.cx,
-      moon.cy,
-      Math.max(w, h) * 0.59
+    const size = Math.max(w, h) * 0.59
+    ctx.drawImage(
+      lights().sky,
+      moon.cx - size,
+      moon.cy - size,
+      2 * size,
+      2 * size
     )
-    halo.addColorStop(0, "#36497535")
-    halo.addColorStop(1, "#18203600")
-    ctx.fillStyle = halo
-    ctx.fillRect(0, 0, w, h)
     // 固定取样的微弱星尘，不随帧随机闪烁。
     const count = Math.min(420, Math.ceil((w * h) / 3100))
     ctx.fillStyle = "#d8e6ff"
@@ -138,7 +163,7 @@ function draw(ctx: CanvasRenderingContext2D, a: Title, moon: Moon, t: number) {
   const r =
     a.r * Math.pow(moon.R / a.r, path) * (1 + 0.074 * Math.sin(Math.PI * path))
   // 色散和镜片沿着原来的入射角收束，始终与字孔同心。
-  const alpha = 1 - smooth(t, 0.834, 0.985)
+  const alpha = 1 - smooth(t, 0.78, 0.885)
   const scale = r / a.r
   const leftGap = mix(a.offset * scale, r * 1.13, ink)
   const rightGap = mix(a.after * scale, r * 1.13, ink)
@@ -198,15 +223,24 @@ function draw(ctx: CanvasRenderingContext2D, a: Title, moon: Moon, t: number) {
 }
 
 // 让真实播放器比正文略早显影。保留当前曲目、封面和进度，不另造一个飞行中的唱片。
-function revealRadio(ctx: CanvasRenderingContext2D, t: number) {
-  const alpha = 1 - smooth(t, 0.145, 0.3) + smooth(t, 0.815, 0.935)
-  if (alpha <= 0) return
+function measureRadio() {
   const card = document.querySelector<HTMLElement>(
     "[data-home] [data-radio-card]"
   )
   const mobile = document.querySelector<HTMLElement>("[data-mini-album]")
   const rect = card?.getBoundingClientRect()
   const mini = mobile?.getBoundingClientRect()
+  return { rect, mini }
+}
+
+function revealRadio(
+  ctx: CanvasRenderingContext2D,
+  t: number,
+  radio: ReturnType<typeof measureRadio>
+) {
+  const alpha = 1 - smooth(t, 0.09, 0.215) + smooth(t, 0.875, 0.98)
+  if (alpha <= 0) return
+  const { rect, mini } = radio
   ctx.save()
   ctx.globalCompositeOperation = "destination-out"
   ctx.globalAlpha = alpha
@@ -239,24 +273,30 @@ export function playWordTransition(
   }
   const w = innerWidth,
     h = innerHeight
-  const dpr = Math.min(devicePixelRatio || 1, 2, Math.sqrt(2800000 / (w * h)))
+  const dpr = Math.min(devicePixelRatio || 1, 2, Math.sqrt(2100000 / (w * h)))
   canvas.width = Math.ceil(w * dpr)
   canvas.height = Math.ceil(h * dpr)
   ctx.scale(dpr, dpr)
   let title = measure(ctx, !explore)
   let moon = getMoonHome()
+  let radio = measureRadio()
   const long = !!title && (explore || (moon.visible && moon.ready))
   const main = document.querySelector("main")?.getBoundingClientRect()
   const top = Math.max(0, main?.top ?? 0)
   const rail = Math.max(0, main?.left ?? 0)
   const duration = long ? 1430 : 300
-  const gate = long ? (explore ? 0.415 : 0.313) : 0.5
-  const swapAt = long ? (explore ? 0.302 : 0.19) : 0.46
-  let start = performance.now(),
-    previous = start,
-    slack = 240,
-    waiting = 0,
+  // 整个视口与播放器刚好都被覆盖时请求换树。在响应到来前
+  // 朝安全区的末端渐慢推进，让字标、月相和折射光始终在运动。
+  const swapAt = long ? (explore ? 0.22 : 0.13) : 0.46
+  const slowAt = long ? (explore ? 0.36 : 0.173) : 0.46
+  const limit = long ? (explore ? 0.625 : 0.307) : 0.5
+  const start = performance.now()
+  let previous = start,
+    requested = 0,
+    progress = 0,
+    speed = 1,
     raf = 0
+  let align: { from: Moon; to: Moon; at: number } | undefined
   let swapped = false,
     released = false,
     done = false
@@ -264,6 +304,7 @@ export function playWordTransition(
   const clean = () => {
     done = true
     setMoonCovered(false)
+    setMoonTransitioning(false)
     cancelAnimationFrame(raf)
     window.removeEventListener("keydown", skip)
     window.removeEventListener("resize", resize)
@@ -283,52 +324,70 @@ export function playWordTransition(
       finish()
   }
   const tick = (now: number) => {
-    // 首次创建着色器、挂载新树偶有长帧。把跳过的位移摊回后面的帧，
-    // 最多延长 240ms。离开标签再回来时直接收尾。
-    if (long && now - previous > 40 && now - previous < 500) {
-      const extra = Math.min(slack, now - previous - 40)
-      start += extra
-      slack -= extra
-    }
+    const elapsed = Math.max(0, now - previous)
     previous = now
-    let p = Math.max(0, (now - start) / duration)
-    if (p >= swapAt && !swapped) {
-      swapped = true
-      cb.onSwap()
-    }
-    if (p >= gate && !released) {
-      const firstWait = !waiting
-      if (!waiting) waiting = now
+    if (elapsed > 800 || now - start > 4700) return finish()
+    // 长帧只走一小段，避免位置在主线程忙碌后跳变。正常刷新率按真实时间播放。
+    const step = Math.min(34, elapsed)
+    if (swapped && !released) {
       if (cb.ready()) {
         if (!long) released = true
         else if (explore) {
-          moon = getMoonHome()
-          released = moon.ready || now - waiting > 640
+          const target = getMoonHome()
+          const fallback =
+            document.getElementById("hero-moon-canvas")?.dataset.ready ===
+            "fallback"
+          if (target.ready || fallback || now - requested > 1800) {
+            align = { from: moon, to: target, at: progress }
+            released = true
+          }
         } else {
           const target = measure(ctx, false)
           if (target) {
             title = target
             if (target.word) target.word.style.visibility = "hidden"
             released = true
-          } else if (now - waiting > 300) return finish()
+          } else if (now - requested > 1000) return finish()
         }
+        if (released && long) radio = measureRadio()
       }
-      if (!released) {
-        if (now - waiting > 3000) return finish()
-        p = gate
-        start = now - p * duration
-        if (!firstWait) return
-      }
+      if (!released && now - requested > 3000) return finish()
+    }
+    if (released) speed = Math.min(1, speed + step / 150)
+    else if (progress > slowAt) {
+      // 二次衰减的尾段仍有位移，慢网络下也不循环或重播。
+      const remaining = (limit - progress) / (limit - slowAt)
+      speed = Math.max(0, remaining) ** 2
+    }
+    progress += (step * speed) / duration
+    if (!released) progress = Math.min(progress, limit)
+    const p = progress
+    if (p >= swapAt && !swapped) {
+      swapped = true
+      requested = now
+      cb.onSwap()
     }
     if (p >= 1) return finish()
+    if (align) {
+      const { from, to, at } = align
+      const f = smooth(p, at, Math.min(at + 0.132, 0.77))
+      moon = {
+        ...to,
+        cx: mix(from.cx, to.cx, f),
+        cy: mix(from.cy, to.cy, f),
+        R: mix(from.R, to.R, f),
+        left: mix(from.left, to.left, f),
+        angle: mix(from.angle, to.angle, f),
+      }
+      if (f === 1) align = undefined
+    }
     ctx.clearRect(0, 0, w, h)
     if (title && long) {
       const t = explore ? p : 1 - p
       setMoonCovered(t < 0.797)
-      if (explore && released && t > 0.665 && t < 0.99) moon = getMoonHome()
       paper(ctx, title, w, h, t, moon)
       // 导航和侧边栏保留到换树前一刻，再先于正文回来。
-      const chrome = 1 - smooth(t, 0.17, 0.3) + smooth(t, 0.814, 0.93)
+      const chrome = 1 - smooth(t, 0.1, 0.215) + smooth(t, 0.875, 0.975)
       if (chrome > 0) {
         ctx.save()
         ctx.globalCompositeOperation = "destination-out"
@@ -337,7 +396,7 @@ export function playWordTransition(
         ctx.fillRect(0, top, rail, h - top)
         ctx.restore()
       }
-      revealRadio(ctx, t)
+      revealRadio(ctx, t, radio)
       draw(ctx, title, moon, t)
     } else {
       ctx.save()
@@ -347,8 +406,16 @@ export function playWordTransition(
       ctx.restore()
     }
   }
+  // 在 120/165/240 Hz 屏幕上限制全屏透明画布的提交频率，避免 GPU 堆积旧帧。
+  let nextPaint = start
   const frame = (now: number) => {
     if (done) return
+    if (now < nextPaint - 1) {
+      raf = requestAnimationFrame(frame)
+      return
+    }
+    const interval = 1000 / 60
+    nextPaint = Math.max(nextPaint + interval, now + interval * 0.65)
     try {
       tick(now)
     } catch (error) {
@@ -359,6 +426,7 @@ export function playWordTransition(
   }
   window.addEventListener("keydown", skip)
   window.addEventListener("resize", resize)
+  setMoonTransitioning(true)
   if (long && title?.word) title.word.style.visibility = "hidden"
   frame(start)
   return clean

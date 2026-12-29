@@ -4,7 +4,7 @@ const clamp = (x: number) => Math.max(0, Math.min(1, x))
 let rock: HTMLCanvasElement | null = null
 
 // 球面投影让暗面的颗粒在月缘收紧。把噪声固定在表面，转动时不会逐帧闪烁。
-function moonTexture() {
+export function moonTexture() {
   if (rock) return rock
   const tile = document.createElement("canvas")
   const size = 160
@@ -61,6 +61,80 @@ const spectrum = [
   "#ff7265",
 ]
 
+// 缓存颜色，几何仍逐帧计算。只在很小的离屏位图上生成渐变，避免首次
+// 进入时 GPU 逐项编译全屏、径向、描边、裁剪和叠加的渐变组合。
+type Stops = [number, string][]
+export function makeLight(stops: Stops, radial = false, padding = 0) {
+  const tile = document.createElement("canvas")
+  tile.width = radial ? 256 : padding ? 2048 : 512
+  tile.height = radial ? 256 : 2
+  const c = tile.getContext("2d", { willReadFrequently: true })!
+  const g = radial
+    ? c.createRadialGradient(128, 128, 0, 128, 128, 128)
+    : c.createLinearGradient(
+        padding * tile.width,
+        0,
+        (1 - padding) * tile.width,
+        0
+      )
+  for (const [offset, color] of stops) g.addColorStop(offset, color)
+  c.fillStyle = g
+  c.fillRect(0, 0, tile.width, tile.height)
+  return tile
+}
+
+function lightMaps() {
+  return {
+    sky: makeLight(
+      [
+        [0, "#36497535"],
+        [1, "#18203600"],
+      ],
+      true
+    ),
+    halo: makeLight(
+      [
+        [0, "#e5f3ffad"],
+        [1 / 2.1, "#e5f3ffad"],
+        [1.0495 / 2.1, "#a8ceff54"],
+        [1.275 / 2.1, "#739ff11a"],
+        [1, "#5175ba00"],
+      ],
+      true
+    ),
+    glare: makeLight(
+      [
+        [0, "#ffffff"],
+        [0.08, "#d4ecffcc"],
+        [0.32, "#91bfff49"],
+        [1, "#759ee000"],
+      ],
+      true
+    ),
+    input: makeLight([
+      [0, "#aecbf500"],
+      [0.68, "#cfe2ff87"],
+      [1, "#ffffff"],
+    ]),
+    output: makeLight([
+      [0, "#ffffff"],
+      [1, "#a8cfff18"],
+    ]),
+    rays: spectrum.map((color) =>
+      makeLight([
+        [0, "#f3f9ff"],
+        [0.085, color + "a8"],
+        [0.5, color + "55"],
+        [1, color + "0d"],
+      ])
+    ),
+  }
+}
+let maps: ReturnType<typeof lightMaps> | undefined
+export function lights() {
+  return (maps ??= lightMaps())
+}
+
 // 入射光与出射光以同一条白线为轴。色散从近白的窄缝展开，向画面外逐渐衰减。
 function prism(
   ctx: CanvasRenderingContext2D,
@@ -69,16 +143,18 @@ function prism(
   spread: number
 ) {
   const joint = Math.min(1, r * 0.1)
-  const input = ctx.createLinearGradient(-reach, 0, -r, 0)
-  input.addColorStop(0, "#aecbf500")
-  input.addColorStop(0.68, "#cfe2ff87")
-  input.addColorStop(1, "#ffffff")
-  ctx.fillStyle = input
+  const light = lights()
   const alpha = ctx.globalAlpha
   const core = Math.min(1.15, Math.max(0.54, r * 0.009))
   for (let k = 10; k > 0; k--) {
     ctx.globalAlpha = alpha * (0.008 + 0.6 / (k * k))
-    ctx.fillRect(-reach, -core * k, reach - r + joint, 2 * core * k)
+    ctx.drawImage(
+      light.input,
+      -reach,
+      -core * k,
+      reach - r + joint,
+      2 * core * k
+    )
   }
   ctx.save()
   ctx.translate(r - joint, 0)
@@ -88,28 +164,20 @@ function prism(
   const near = core * 2.8
   const far = near + 0.078 * spread * reach
   for (let i = 0; i < spectrum.length; i++) {
-    const color = spectrum[i]
     const a = (2 * i) / spectrum.length - 1
     const b = (2 * (i + 1)) / spectrum.length - 1
-    const ray = ctx.createLinearGradient(0, 0, reach, 0)
-    ray.addColorStop(0, "#f3f9ff")
-    ray.addColorStop(0.085, color + "a8")
-    ray.addColorStop(0.5, color + "55")
-    ray.addColorStop(1, color + "0d")
-    ctx.fillStyle = ray
+    ctx.save()
     ctx.beginPath()
     ctx.moveTo(0, a * near)
     ctx.lineTo(reach, a * far)
     ctx.lineTo(reach, b * far + 0.45)
     ctx.lineTo(0, b * near + 0.45)
-    ctx.fill()
+    ctx.clip()
+    ctx.drawImage(light.rays[i], 0, -far, reach, far * 2 + 0.5)
+    ctx.restore()
   }
   ctx.globalAlpha = alpha * (1 - spread)
-  const output = ctx.createLinearGradient(0, 0, reach, 0)
-  output.addColorStop(0, "#ffffff")
-  output.addColorStop(1, "#a8cfff18")
-  ctx.fillStyle = output
-  ctx.fillRect(0, -core, reach, 2 * core)
+  ctx.drawImage(light.output, 0, -core, reach, 2 * core)
   ctx.restore()
 }
 
@@ -148,18 +216,15 @@ export function drawEclipse(
     ctx.clip("evenodd")
   }
   ctx.rotate(-0.67 + fan * 0.31)
-  const halo = ctx.createRadialGradient(0, 0, r, 0, 0, r * 2.1)
-  halo.addColorStop(0, "#e5f3ffad")
-  halo.addColorStop(0.045, "#a8ceff54")
-  halo.addColorStop(0.25, "#739ff11a")
-  halo.addColorStop(1, "#5175ba00")
+  ctx.save()
   ctx.globalAlpha = alpha * (1 - open)
-  ctx.fillStyle = halo
   ctx.beginPath()
-  ctx.arc(0, 0, 2.1 * r, 0, TAU)
+  ctx.rect(-2.1 * r, -2.1 * r, 4.2 * r, 4.2 * r)
   ctx.moveTo(r, 0)
   ctx.arc(0, 0, r, 0, TAU)
-  ctx.fill("evenodd")
+  ctx.clip("evenodd")
+  ctx.drawImage(lights().halo, -2.1 * r, -2.1 * r, 4.2 * r, 4.2 * r)
+  ctx.restore()
 
   ctx.globalAlpha = alpha
   ctx.beginPath()
@@ -174,12 +239,7 @@ export function drawEclipse(
     ctx.fillRect(-r, -r, 2 * r, 2 * r)
   }
   ctx.restore()
-  const limb = ctx.createLinearGradient(-r, 0, r, 0)
-  limb.addColorStop(0, "#4d74b7ab")
-  limb.addColorStop(0.48, "#94a8cbcc")
-  limb.addColorStop(0.85, "#d6e7ff")
-  limb.addColorStop(1, "#ffffff")
-  ctx.strokeStyle = limb
+  ctx.strokeStyle = "#cbd9ef80"
   ctx.lineWidth = Math.min(2, Math.max(0.6, r * 0.016))
   ctx.stroke()
 
@@ -187,15 +247,10 @@ export function drawEclipse(
   ctx.globalAlpha = alpha * (1 - open)
   ctx.globalCompositeOperation = "lighter"
   ctx.translate(r, 0)
-  const glare = ctx.createRadialGradient(0, 0, 0, 0, 0, r * 0.86)
-  glare.addColorStop(0, "#ffffff")
-  glare.addColorStop(0.08, "#d4ecffcc")
-  glare.addColorStop(0.32, "#91bfff49")
-  glare.addColorStop(1, "#759ee000")
-  ctx.fillStyle = glare
-  ctx.fillRect(-r, -r, 2 * r, 2 * r)
+  const glare = lights().glare
+  ctx.drawImage(glare, -r, -r, 2 * r, 2 * r)
   ctx.rotate(0.53 - fan * 0.31)
   ctx.scale(1.9 - fan * 0.75, Math.max(0.012, 1.3 / r))
-  ctx.fillRect(-r, -r, 2 * r, 2 * r)
+  ctx.drawImage(glare, -r, -r, 2 * r, 2 * r)
   ctx.restore()
 }

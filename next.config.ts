@@ -1,10 +1,15 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  // 小内存主机给导航和文章渲染留出余量，超出内存缓存的结果仍可走磁盘。
+  cacheMaxMemorySize: 16 * 1024 * 1024,
   images: {
     unoptimized: true,
   },
   experimental: {
+    ...(process.env.INFBLOG_SMALL_BUILD === "1"
+      ? { cpus: 1, turbopackFileSystemCacheForBuild: false }
+      : {}),
     serverActions: {
       bodySizeLimit: "8mb",
     },

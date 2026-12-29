@@ -1,13 +1,11 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { use, useEffect, useState } from "react"
 import Link from "next/link"
-import ReactMarkdown from "react-markdown"
 import { ArrowRight, ExternalLink, Newspaper, Sparkles } from "lucide-react"
 import { motion } from "motion/react"
 
-import type { Update } from "@/lib/updates"
-import type { Digest } from "@/lib/digest"
+import type { HomeUpdate as Update, HomeDigest as Digest } from "@/components/editions/home-data"
 import { formatDateTime } from "@/lib/format-date"
 import { cn } from "@/lib/utils"
 
@@ -15,7 +13,7 @@ const ROTATE_MS = 2 * 60 * 1000
 
 interface UpdatesStripProps {
   updates: Update[]
-  digest: Digest | null
+  digestPromise: Promise<Digest | null>
 }
 
 /**
@@ -23,7 +21,8 @@ interface UpdatesStripProps {
  * （与经典主题 LATEST_UPDATES 同策略：默认科技快讯、2 分钟自动轮换、
  * 手动切换重置计时）。scroll-snap + 隐藏滚动条 + 右缘渐隐。
  */
-export function UpdatesStrip({ updates, digest }: UpdatesStripProps) {
+export function UpdatesStrip({ updates, digestPromise }: UpdatesStripProps) {
+  const digest = use(digestPromise)
   const [mode, setMode] = useState<"tech" | "site">(digest ? "tech" : "site")
 
   useEffect(() => {
@@ -103,7 +102,7 @@ function SiteUpdatesStrip({ updates }: { updates: Update[] }) {
             <p className="text-sm font-medium leading-snug">{update.title}</p>
           )}
           <div className="text-sm leading-relaxed text-muted-foreground line-clamp-3 [&_a]:text-primary [&_a]:underline [&_a]:underline-offset-4 [&_code]:rounded [&_code]:bg-muted [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_ol]:ml-5 [&_ol]:list-decimal [&_p]:leading-relaxed [&_ul]:ml-5 [&_ul]:list-disc">
-            <ReactMarkdown>{update.content}</ReactMarkdown>
+            {update.content}
           </div>
         </article>
       ))}
@@ -115,7 +114,7 @@ function TechDigestStrip({ digest }: { digest: Digest }) {
   return (
     <div className="v2-strip -mx-2 px-2">
       {/* 摘要卡：链到快报详情 */}
-      <Link
+      <Link prefetch={false}
         href={`/digest/${digest.date}/${digest.period}`}
         className="v2-card flex w-[300px] shrink-0 flex-col gap-2 p-4 sm:w-[340px]"
       >
@@ -131,7 +130,7 @@ function TechDigestStrip({ digest }: { digest: Digest }) {
       </Link>
 
       {/* 条目卡 */}
-      {digest.items.slice(0, 5).map((item) => (
+      {digest.items.map((item) => (
         <a
           key={item.url}
           href={item.url}
@@ -150,7 +149,7 @@ function TechDigestStrip({ digest }: { digest: Digest }) {
       ))}
 
       {/* 全部快报 */}
-      <Link
+      <Link prefetch={false}
         href="/digest"
         className="v2-card flex w-[140px] shrink-0 flex-col items-center justify-center gap-1.5 p-4 font-mono text-xs text-muted-foreground transition-colors hover:text-accent"
       >

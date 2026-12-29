@@ -1,3 +1,5 @@
+import { createElement, type ReactNode } from "react"
+import ReactMarkdown from "react-markdown"
 import { getAllPosts } from "@/lib/mdx"
 import { getAllDocs } from "@/lib/docs"
 import { getLatestContentDate } from "@/lib/last-update"
@@ -6,11 +8,41 @@ import { getPostStatsMap } from "@/lib/post-stats"
 import { getUpdates } from "@/lib/updates"
 import { getLatestDigest } from "@/lib/digest"
 
+export type HomeUpdate = {
+  slug: string
+  title: string
+  date: string
+  content: ReactNode
+}
+export type HomeDigest = {
+  date: string
+  period: "morning" | "evening"
+  title: string
+  summary: string | null
+  items: { source: string; title: string; url: string }[]
+}
+
+async function getHomeDigest(): Promise<HomeDigest | null> {
+  const digest = await getLatestDigest()
+  return (
+    digest && {
+      date: digest.date,
+      period: digest.period,
+      title: digest.title,
+      summary: digest.summary,
+      items: digest.items
+        .slice(0, 5)
+        .map(({ title, url, source }) => ({ title, url, source })),
+    }
+  )
+}
+
 export async function getHomeData(limit: number) {
-  const [posts, updates, digest, docs] = await Promise.all([
+  // 与文章并行请求。只有快报面板等待它，避免慢接口拖住整页正文。
+  const digest = getHomeDigest()
+  const [posts, updates, docs] = await Promise.all([
     getAllPosts(),
     getUpdates(),
-    getLatestDigest(),
     getAllDocs(),
   ])
 
@@ -33,7 +65,15 @@ export async function getHomeData(limit: number) {
     posts,
     visiblePosts,
     statsMap,
-    latestUpdates: updates.slice(0, 5),
+    // 把排好版的内容交给切换面板，浏览器不需要 Markdown 解析器。
+    latestUpdates: updates
+      .slice(0, 5)
+      .map(({ slug, date, title, content }) => ({
+        slug,
+        date,
+        title,
+        content: createElement(ReactMarkdown, { children: content }),
+      })),
     digest,
     lastUpdateLabel,
   }

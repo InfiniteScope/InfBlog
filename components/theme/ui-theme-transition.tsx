@@ -166,6 +166,7 @@ function TransitionOverlay({
   return (
     <canvas
       ref={canvasRef}
+      data-theme-transition={theme}
       aria-hidden
       className="fixed inset-0 z-[100] h-full w-full"
     />

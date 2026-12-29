@@ -1,5 +1,6 @@
 "use client"
 
+import { useEffect } from "react"
 import { Check } from "lucide-react"
 
 import {
@@ -64,6 +65,13 @@ export function AppearanceSettings({
 }: AppearanceSettingsProps) {
   const { background, setBackground } = useBackground()
   const { start, ui: uiTheme } = useUiThemeTransition()
+
+  useEffect(() => {
+    if (!open || matchMedia("(prefers-reduced-motion: reduce)").matches) return
+    void import("./transition-word")
+      .then(({ warmTransition }) => warmTransition())
+      .catch(() => {}) // 预热失败时点击仍可重新加载。
+  }, [open])
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

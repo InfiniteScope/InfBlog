@@ -21,18 +21,30 @@ export function HeroMoonCanvas({ text }: HeroMoonCanvasProps) {
   useEffect(() => {
     const canvas = ref.current
     if (!canvas) return
-    const scene = createMoonScene(canvas, { text, parallax: true })
-    if (!scene) return
-    const unregister = registerMoon(canvas, scene)
-
-    /* 场景激活：隐藏 HTML 标题（由 shader 渲染），hero 兜底背景色可见 */
-    const night = canvas.closest(".v2-hero-night")
-    night?.classList.add("webgl-on")
-
+    const controller = new AbortController()
+    const { signal } = controller
+    let release: (() => void) | undefined
+    const fallback = () => {
+      if (!signal.aborted) canvas.dataset.ready = "fallback"
+    }
+    void createMoonScene(canvas, { text, parallax: true }, signal)
+      .then((scene) => {
+        if (!scene) return fallback()
+        if (signal.aborted) return scene.dispose()
+        const unregister = registerMoon(canvas, scene)
+        const night = canvas.closest(".v2-hero-night")
+        night?.classList.add("webgl-on")
+        release = () => {
+          night?.classList.remove("webgl-on")
+          unregister()
+          scene.dispose()
+        }
+      })
+      .catch(fallback)
     return () => {
-      night?.classList.remove("webgl-on")
-      unregister()
-      scene.dispose()
+      controller.abort()
+      release?.()
+      delete canvas.dataset.ready
     }
   }, [text])
 

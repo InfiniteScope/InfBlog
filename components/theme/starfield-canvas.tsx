@@ -1,5 +1,7 @@
 "use client"
 
+import { isMoonTransitioning } from "./moon-home"
+
 import { useEffect, useRef } from "react"
 
 /** 确定性伪随机（同一星野每次一致） */
@@ -55,7 +57,9 @@ export function StarfieldCanvas() {
     const ctx = canvas.getContext("2d")
     if (!ctx) return
 
-    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    const reduced = window.matchMedia(
+      "(prefers-reduced-motion: reduce)"
+    ).matches
     let W = 0
     let H = 0
     let stars: Star[] = []
@@ -113,7 +117,9 @@ export function StarfieldCanvas() {
       /* 带内尘埃：沿轴均匀取 s，侧向高斯散布，宽度结点式起伏 */
       for (let i = 0; i < 220; i++) {
         const s = rng()
-        const knot = 0.5 + 0.9 * Math.abs(Math.sin(s * 9.3 + 1.7) * Math.sin(s * 4.1 + 0.4))
+        const knot =
+          0.5 +
+          0.9 * Math.abs(Math.sin(s * 9.3 + 1.7) * Math.sin(s * 4.1 + 0.4))
         const lat = gauss() * base * 0.05 * knot
         const x = A.x + dirX * s + normX * lat
         const y = A.y + dirY * s + normY * lat
@@ -212,7 +218,9 @@ export function StarfieldCanvas() {
       /* 星：每颗按自己的周期与相位闪烁 */
       for (const st of stars) {
         const tw =
-          1 - st.amp / 2 + (st.amp / 2) * Math.sin((t / st.period) * Math.PI * 2 + st.phase)
+          1 -
+          st.amp / 2 +
+          (st.amp / 2) * Math.sin((t / st.period) * Math.PI * 2 + st.phase)
         ctx.fillStyle = `${st.color}${(st.baseA * tw).toFixed(3)})`
         ctx.beginPath()
         ctx.arc(st.x, st.y, st.r, 0, Math.PI * 2)
@@ -250,7 +258,8 @@ export function StarfieldCanvas() {
     const frame = (now: number) => {
       raf = 0
       /* 30fps 足够（闪烁是极低频信号） */
-      if (frameNo++ % 2 === 0) draw(now)
+      if (frameNo++ % 2 === 0 && (frameNo === 1 || !isMoonTransitioning()))
+        draw(now)
       if (!reduced) raf = requestAnimationFrame(frame)
     }
 
