@@ -60,7 +60,7 @@ export function MusicPlayerMini() {
               />
             )}
           </div>
-          <div className="hidden max-w-[100px] sm:block">
+          <div className="hidden max-w-[100px] sm:block lg:max-[1190px]:hidden">
             <p className="truncate text-xs font-medium">{track.title}</p>
             <p className="truncate text-[10px] text-muted-foreground">
               {articleOverride ? "伴音接管 · 进度已留存" : track.artist}

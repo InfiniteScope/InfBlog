@@ -306,11 +306,43 @@ model FriendLink {
   name      String
   url       String
   note      String?
+  topics    String?
   sortOrder Int      @default(0)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  // 手填地址优先。自动发现结果与站长配置分开，以便失效时重新发现。
+  avatarUrl         String?
+  profileBio        String?
+  avatarData        Bytes?
+  avatarHash        String?
+  profileCheckedAt  DateTime?
+  feedEnabled       Boolean           @default(true)
+  feedUrl           String?
+  discoveredFeedUrl String?
+  feedCheckedAt     DateTime?
+  feedSyncedAt      DateTime?
+  feedError         String?
+  feedEtag          String?
+  feedLastModified  String?
+  entries           FriendFeedEntry[]
+
   @@map("friend_links")
+}
+
+model FriendFeedEntry {
+  id          Int        @id @default(autoincrement())
+  friendId    Int
+  friend      FriendLink @relation(fields: [friendId], references: [id], onDelete: Cascade)
+  key         String
+  title       String
+  url         String
+  publishedAt DateTime?
+
+  @@unique([friendId, key])
+  @@index([friendId, publishedAt, id])
+  @@index([publishedAt, id])
+  @@map("friend_feed_entries")
 }
 
 /** 访问来源：每个标签页首次访问记一条（已过滤爬虫），用于后台「流量来源」统计 */

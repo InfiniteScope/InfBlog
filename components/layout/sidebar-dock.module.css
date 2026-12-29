@@ -1,0 +1,182 @@
+.rail {
+  --profile-top: 22px;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  /* 上下等量留白，头像独立定位，图标组仍然以整个视口为中心。 */
+  padding-block: calc(var(--profile-top) + 44px);
+}
+
+.profile {
+  position: absolute;
+  top: var(--profile-top);
+  align-self: center;
+  border-radius: 50%;
+  outline-offset: 4px;
+}
+
+.rail nav {
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+  padding-block: 8px;
+}
+
+.item {
+  display: grid;
+  width: 52px;
+  height: 46px;
+  place-items: center;
+  grid-template-rows: 100%;
+  position: relative;
+  color: hsl(var(--foreground));
+  border-radius: 14px;
+  cursor: pointer;
+  outline-offset: 5px;
+  --lift: 0;
+  --spread: 0px;
+}
+
+/* 图标比底板的缩放更明显，邻居沿竖轴退让。两层都不参与命中测试。 */
+.item::before,
+.item > * {
+  grid-area: 1 / 1;
+  pointer-events: none;
+  transition:
+    transform 170ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    background-color 160ms,
+    color 160ms,
+    box-shadow 160ms;
+  transform: translateY(var(--spread)) scale(calc(1 + var(--lift) * 0.48));
+}
+
+.item::before {
+  content: "";
+  width: 42px;
+  height: 42px;
+  border-radius: 13px;
+  transform: translateY(var(--spread)) scale(calc(1 + var(--lift) * 0.32));
+}
+
+.item > svg {
+  width: 20px;
+  height: 20px;
+  stroke-width: 1.75;
+}
+
+.item[data-kind="train"] {
+  color: hsl(var(--primary));
+}
+
+.item[data-kind="train"]::before {
+  background: hsl(var(--primary) / 0.085);
+}
+
+.item[data-kind="expand"] {
+  color: hsl(var(--muted-foreground));
+}
+
+.item:is(:focus-visible, [aria-expanded="true"])::before {
+  background: hsl(var(--primary) / 0.14);
+}
+
+.profile:focus-visible,
+.item:focus-visible {
+  outline: 2px solid hsl(var(--ring));
+}
+
+@media (hover: hover) {
+  .item:hover::before {
+    background: hsl(var(--primary) / 0.14);
+    box-shadow: 0 4px 14px hsl(var(--foreground) / 0.06);
+  }
+
+  .item:hover > * {
+    color: hsl(var(--primary));
+  }
+}
+
+.tip {
+  z-index: 70;
+  display: grid;
+  gap: 3px;
+  max-width: 240px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  color: hsl(var(--popover-foreground));
+  background: hsl(var(--popover));
+  box-shadow:
+    0 0 0 1px hsl(var(--border) / 0.8),
+    0 5px 22px rgb(0 0 0 / 0.1);
+  pointer-events: none;
+}
+
+.label {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+}
+
+.detail {
+  color: hsl(var(--foreground) / 0.7);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+/* 矮窗口优先缩小间距，极矮窗口只滚动图标组。 */
+@media (max-height: 544px) {
+  .rail {
+    --profile-top: 8px;
+  }
+
+  .rail nav {
+    row-gap: 4px;
+  }
+
+  .item {
+    height: clamp(34px, calc((100dvh - 158px) / 7), 46px);
+  }
+
+  .item::before {
+    width: 34px;
+    height: 34px;
+    border-radius: 11px;
+  }
+}
+
+@media (max-height: 400px) {
+  .rail nav {
+    row-gap: 2px;
+  }
+
+  .item {
+    height: 31px;
+  }
+
+  .item::before {
+    width: 30px;
+    height: 30px;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .tip {
+    animation: arrive 130ms ease-out;
+  }
+}
+
+@keyframes arrive {
+  from {
+    opacity: 0;
+    transform: translateX(-4px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rail .item::before,
+  .rail .item > * {
+    transform: none;
+    transition: none;
+  }
+}

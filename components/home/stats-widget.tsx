@@ -1,5 +1,3 @@
-"use client"
-
 import { FileText, Image, Type, Clock } from "lucide-react"
 
 import type { Post } from "@/lib/mdx"

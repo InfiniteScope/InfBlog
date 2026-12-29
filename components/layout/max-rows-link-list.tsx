@@ -13,6 +13,7 @@ interface MaxRowsLinkListProps {
   /** 折叠时「更多」按钮跳转到的地址（通常是带锚点的页面） */
   moreHref: string
   moreLabel?: string
+  moreClassName?: string
 }
 
 /** 与下方 Button 的 h-7 一致 */
@@ -33,6 +34,7 @@ export function MaxRowsLinkList({
   maxRows = 2,
   moreHref,
   moreLabel = "所有友链",
+  moreClassName,
 }: MaxRowsLinkListProps) {
   const listRef = useRef<HTMLDivElement>(null)
   const [overflow, setOverflow] = useState(false)
@@ -96,7 +98,7 @@ export function MaxRowsLinkList({
         <Button
           variant="ghost"
           size="sm"
-          className="h-7 gap-1 px-2 text-xs text-accent hover:text-accent-foreground"
+          className={`h-7 gap-1 px-2 text-xs text-accent hover:text-accent-foreground ${moreClassName ?? ""}`}
           asChild
         >
           <Link href={moreHref} data-friends-more>

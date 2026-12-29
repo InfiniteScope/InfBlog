@@ -1,6 +1,8 @@
 import { ExternalLink } from "lucide-react"
+import Link from "next/link"
 
 import { siteConfig } from "@/lib/config"
+import { ClassicOnly } from "@/components/theme/ui-theme-transition"
 import { getFriendLinks } from "@/lib/friends"
 
 export const metadata = {
@@ -52,7 +54,14 @@ export default async function AboutPage() {
       </section>
 
       <section id="friends" className="v2-card scroll-mt-24 space-y-4 p-6">
-        <h2 className="font-display text-2xl tracking-tight">友情链接</h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="font-display text-2xl tracking-tight">友情链接</h2>
+          <ClassicOnly>
+            <Link href="/friends" prefetch={false} className="text-sm text-accent hover:underline">
+              看看朋友们的新文章 →
+            </Link>
+          </ClassicOnly>
+        </div>
         <div className="flex flex-wrap gap-3">
           {friends.length === 0 ? (
             <p className="text-sm text-muted-foreground">暂无友链</p>

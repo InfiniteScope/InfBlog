@@ -6,6 +6,7 @@ export const siteConfig = {
   description: "记录技术思考、设计实践与生活片段",
   avatar: "/images/avatar.webp",
   email: "Kzxia001@gmail\n2678725875@qq.com",
+  shortLocation: "舟山 / 成都",
   location: "Zhoushan,Zhejiang | Chengdu,Sichuan",
   education: "Sichuan Normal University - Undergraduate",
   github: "https://github.com/InfiniteScope",

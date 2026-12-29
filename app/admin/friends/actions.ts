@@ -1,9 +1,16 @@
 "use server"
 
 import { revalidatePath } from "next/cache"
+import { z } from "zod"
 
-import { auth } from "@/auth"
+import { isFriendWebUrl } from "@/lib/friend-feed-source"
+import { resetFeedState, syncFriendFeed } from "@/lib/friend-feed-sync"
+import {
+  prepareFriendAvatar,
+  syncFriendProfile,
+} from "@/lib/friend-profile-sync"
 import { prisma } from "@/lib/prisma"
+import { isFriendLinkOwner } from "./access"
 
 /**
  * 友链管理（仅站长）。
@@ -11,61 +18,73 @@ import { prisma } from "@/lib/prisma"
  * 为什么放在数据库而不是 lib/config.ts：后台要能在线增删改，
  * 而 config 是构建期常量，改一次就得重新 build + 部署。
  */
-export type FriendActionResult = { ok: true } | { ok: false; message: string }
+export type FriendActionResult =
+  { ok: true; message?: string } | { ok: false; message: string }
 
 const MAX_LINKS = 50
-const MAX_NAME = 30
-const MAX_URL = 300
-const MAX_NOTE = 60
+const friendSchema = z.object({
+  name: z.string().trim().min(1, "名称不能为空").max(30, "名称最长 30 个字"),
+  url: z
+    .string()
+    .trim()
+    .max(300, "链接过长")
+    .refine(isFriendWebUrl, "请填写公开的 HTTP 或 HTTPS 站点地址"),
+  note: z
+    .string()
+    .trim()
+    .max(60, "介绍最长 60 个字")
+    .transform((s) => s || null),
+  avatarUrl: z
+    .string()
+    .trim()
+    .max(2048, "头像地址过长")
+    .refine(
+      (s) => !s || isFriendWebUrl(s),
+      "头像地址需为公开的 HTTP 或 HTTPS 地址"
+    )
+    .transform((s) => s || null),
+  topics: z
+    .string()
+    .trim()
+    .max(40, "主题最长 40 个字")
+    .transform((s) => s || null),
+  feedEnabled: z.boolean(),
+  feedUrl: z
+    .string()
+    .trim()
+    .max(2048, "订阅地址过长")
+    .refine(
+      (s) => !s || isFriendWebUrl(s),
+      "订阅地址需为公开的 HTTP 或 HTTPS 地址"
+    )
+    .transform((s) => s || null),
+})
 
-async function isOwner() {
-  const session = await auth()
-  return session?.user?.role === "OWNER"
-}
+export type FriendInput = z.input<typeof friendSchema>
+
+const invalidAvatar = {
+  ok: false,
+  message: "无法获取或识别头像，未保存修改。请检查图片地址或留空自动获取。",
+} as const
 
 function revalidateFriends() {
-  // 侧边栏在根布局里，关于页单独刷；页面本身是动态渲染，
-  // 这里的 revalidatePath 主要是让客户端 router.refresh() 拿到最新树。
+  // 侧边栏使用根布局，关于页与聚合页也会读取友链资料。
   revalidatePath("/", "layout")
   revalidatePath("/about")
+  revalidatePath("/friends")
+  revalidatePath("/friends/feed.xml")
   revalidatePath("/admin/friends")
-}
-
-interface FriendInput {
-  name: string
-  url: string
-  note?: string
-}
-
-function validate(input: FriendInput) {
-  const name = (input.name ?? "").trim()
-  const url = (input.url ?? "").trim()
-  const note = (input.note ?? "").trim()
-
-  if (!name) return { ok: false as const, error: "名称不能为空" }
-  if (name.length > MAX_NAME) return { ok: false as const, error: `名称最长 ${MAX_NAME} 个字` }
-  if (!url) return { ok: false as const, error: "链接不能为空" }
-  if (url.length > MAX_URL) return { ok: false as const, error: "链接过长" }
-  try {
-    const parsed = new URL(url)
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-      return { ok: false as const, error: "只支持 http/https 链接" }
-    }
-  } catch {
-    return { ok: false as const, error: "请填写完整 URL（含 https://）" }
-  }
-  if (note.length > MAX_NOTE) return { ok: false as const, error: `备注最长 ${MAX_NOTE} 个字` }
-
-  return { ok: true as const, value: { name, url, note: note || null } }
 }
 
 export async function createFriendLink(
   input: FriendInput
 ): Promise<FriendActionResult> {
-  if (!(await isOwner())) return { ok: false, message: "只有站长可以管理友链" }
+  if (!(await isFriendLinkOwner()))
+    return { ok: false, message: "只有站长可以管理友链" }
 
-  const checked = validate(input)
-  if (!checked.ok) return { ok: false, message: checked.error }
+  const checked = friendSchema.safeParse(input)
+  if (!checked.success)
+    return { ok: false, message: checked.error.issues[0].message }
 
   const count = await prisma.friendLink.count()
   if (count >= MAX_LINKS) {
@@ -77,8 +96,17 @@ export async function createFriendLink(
     select: { sortOrder: true },
   })
 
+  const avatar = checked.data.avatarUrl
+    ? await prepareFriendAvatar(checked.data.avatarUrl).catch(() => null)
+    : {}
+  if (!avatar) return invalidAvatar
   await prisma.friendLink.create({
-    data: { ...checked.value, sortOrder: (last?.sortOrder ?? -1) + 1 },
+    data: {
+      ...checked.data,
+      ...avatar,
+      sortOrder: (last?.sortOrder ?? -1) + 1,
+    },
+    select: { id: true },
   })
   revalidateFriends()
   return { ok: true }
@@ -88,29 +116,87 @@ export async function updateFriendLink(
   id: number,
   input: FriendInput
 ): Promise<FriendActionResult> {
-  if (!(await isOwner())) return { ok: false, message: "只有站长可以管理友链" }
-  if (!Number.isInteger(id) || id <= 0) {
+  if (!(await isFriendLinkOwner()))
+    return { ok: false, message: "只有站长可以管理友链" }
+  if (!Number.isSafeInteger(id) || id <= 0) {
     return { ok: false, message: "参数不合法" }
   }
 
-  const checked = validate(input)
-  if (!checked.ok) return { ok: false, message: checked.error }
+  const checked = friendSchema.safeParse(input)
+  if (!checked.success)
+    return { ok: false, message: checked.error.issues[0].message }
 
-  const existing = await prisma.friendLink.findUnique({ where: { id } })
+  const existing = await prisma.friendLink.findUnique({
+    where: { id },
+    select: { url: true, feedUrl: true, avatarUrl: true, avatarHash: true },
+  })
   if (!existing) return { ok: false, message: "这条友链不存在（可能已被删除）" }
 
-  await prisma.friendLink.update({ where: { id }, data: checked.value })
+  // 订阅与站点资料各自失效。仅暂停订阅时保留已收录的文章和资料。
+  const siteChanged = existing.url !== checked.data.url
+  const feedChanged = siteChanged || existing.feedUrl !== checked.data.feedUrl
+  const avatarChanged =
+    siteChanged ||
+    existing.avatarUrl !== checked.data.avatarUrl ||
+    (!!checked.data.avatarUrl && !existing.avatarHash)
+  const avatar =
+    avatarChanged && checked.data.avatarUrl
+      ? await prepareFriendAvatar(checked.data.avatarUrl).catch(() => null)
+      : { avatarData: null, avatarHash: null }
+  if (!avatar) return invalidAvatar
+  await prisma.friendLink.update({
+    // 同一条友链的另一次保存若已更换地址，不能再沿用本次的缓存判断。
+    where: { id, ...existing },
+    data: {
+      ...checked.data,
+      ...(feedChanged ? resetFeedState : {}),
+      ...(avatarChanged ? { ...avatar, profileCheckedAt: null } : {}),
+      ...(siteChanged ? { profileBio: null } : {}),
+    },
+    select: { id: true },
+  })
   revalidateFriends()
   return { ok: true }
 }
 
-export async function deleteFriendLink(id: number): Promise<FriendActionResult> {
-  if (!(await isOwner())) return { ok: false, message: "只有站长可以管理友链" }
+export async function syncFriendLink(id: number): Promise<FriendActionResult> {
+  if (!(await isFriendLinkOwner()))
+    return { ok: false, message: "只有站长可以管理友链" }
+  if (!Number.isSafeInteger(id) || id <= 0)
+    return { ok: false, message: "参数不合法" }
 
-  const existing = await prisma.friendLink.findUnique({ where: { id } })
+  const friend = await prisma.friendLink.findUnique({
+    where: { id },
+    select: { feedEnabled: true },
+  })
+  if (!friend) return { ok: false, message: "这条友链不存在（可能已被删除）" }
+
+  const result = friend.feedEnabled
+    ? await syncFriendFeed(id, { force: true })
+    : await syncFriendProfile(id, { force: true })
+  // 即使订阅失败，资料也可能已更新。
+  revalidatePath("/admin/friends")
+  revalidatePath("/friends")
+  if (!result.ok) return { ok: false, message: result.message }
+  if (friend.feedEnabled) revalidatePath("/friends/feed.xml")
+  return { ok: true, message: result.message }
+}
+
+export async function deleteFriendLink(
+  id: number
+): Promise<FriendActionResult> {
+  if (!(await isFriendLinkOwner()))
+    return { ok: false, message: "只有站长可以管理友链" }
+  if (!Number.isSafeInteger(id) || id <= 0)
+    return { ok: false, message: "参数不合法" }
+
+  const existing = await prisma.friendLink.findUnique({
+    where: { id },
+    select: { id: true },
+  })
   if (!existing) return { ok: false, message: "这条友链不存在（可能已被删除）" }
 
-  await prisma.friendLink.delete({ where: { id } })
+  await prisma.friendLink.delete({ where: { id }, select: { id: true } })
   revalidateFriends()
   return { ok: true }
 }
@@ -123,7 +209,15 @@ export async function moveFriendLink(
   id: number,
   direction: "up" | "down"
 ): Promise<FriendActionResult> {
-  if (!(await isOwner())) return { ok: false, message: "只有站长可以管理友链" }
+  if (!(await isFriendLinkOwner()))
+    return { ok: false, message: "只有站长可以管理友链" }
+  if (
+    !Number.isSafeInteger(id) ||
+    id <= 0 ||
+    (direction !== "up" && direction !== "down")
+  ) {
+    return { ok: false, message: "参数不合法" }
+  }
 
   const all = await prisma.friendLink.findMany({
     orderBy: [{ sortOrder: "asc" }, { id: "asc" }],
@@ -143,6 +237,7 @@ export async function moveFriendLink(
       prisma.friendLink.update({
         where: { id: linkId },
         data: { sortOrder: position },
+        select: { id: true },
       })
     )
   )

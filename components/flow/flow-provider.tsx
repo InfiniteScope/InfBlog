@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from "react"
 import { usePathname } from "next/navigation"
+import { useUiThemeTransition } from "@/components/theme/ui-theme-transition"
 
 import { useBackground, type BackgroundType } from "@/components/theme/background-provider"
 import { useSidebarCollapse } from "@/components/layout/sidebar-collapse-provider"
@@ -53,6 +54,7 @@ export function FlowProvider({ children }: { children: ReactNode }) {
   const { setPrecision } = useTimePrecision()
   const { collapsed, setCollapsed } = useSidebarCollapse()
   const pathname = usePathname()
+  const { ui } = useUiThemeTransition()
   const isHome = pathname === "/"
 
   const [active, setActive] = useState(false)
@@ -77,7 +79,7 @@ export function FlowProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     document.documentElement.classList.toggle("flow", active)
-  }, [active])
+  }, [active, ui])
 
   useEffect(() => {
     if (active && isHome) {

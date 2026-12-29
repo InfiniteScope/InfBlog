@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react"
 import { useSession } from "next-auth/react"
 import { AnimatePresence, motion, useReducedMotion } from "motion/react"
-import { Rocket } from "lucide-react"
+import { Dices, Rocket } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import {
@@ -61,7 +61,7 @@ function randomFrom<T>(arr: T[]): T {
   return arr[Math.floor(Math.random() * arr.length)]
 }
 
-export function ChillButton() {
+export function ChillButton({ compact = false }: { compact?: boolean }) {
   const prefersReducedMotion = useReducedMotion()
   const { status } = useSession()
   const [punchline, setPunchline] = useState<string>("点我试试")
@@ -82,7 +82,7 @@ export function ChillButton() {
 
   function pushReward(text: string, color: string) {
     const id = ++counterRef.current
-    const x = Math.floor(Math.random() * 57) - 28
+    const x = compact ? -58 : Math.floor(Math.random() * 57) - 28
     setRewards((prev) => [...prev.slice(-4), { id, text, color, x }])
     setTimeout(() => {
       setRewards((prev) => prev.filter((r) => r.id !== id))
@@ -149,49 +149,61 @@ export function ChillButton() {
   return (
     <div ref={containerRef} className="relative inline-block">
       <Button
-        variant="outline"
+        variant={compact ? "ghost" : "outline"}
         size="sm"
-        className="h-8 w-24 overflow-hidden text-xs"
+        className={compact ? "group size-9 rounded-full p-0 text-muted-foreground" : "h-8 w-24 overflow-hidden text-xs"}
         onClick={handleClick}
         aria-label="点我试试"
         title={punchline}
       >
-        {/* Hidden measuring copy, same font metrics as the visible text */}
-        <span
-          ref={measureRef}
-          aria-hidden
-          className="pointer-events-none absolute -z-10 whitespace-nowrap opacity-0"
-        >
-          {punchline}
-        </span>
-
-        {overflowing ? (
-          // Long text: horizontal marquee scrolling
-          <motion.span
-            key={`marquee-${punchline}`}
-            initial={{ x: BUTTON_WIDTH }}
-            animate={{ x: -BUTTON_WIDTH }}
-            transition={{ duration: 6, ease: "linear", repeat: Infinity }}
-            className="block w-max whitespace-nowrap"
-          >
-            {punchline} | {punchline}
-          </motion.span>
+        {compact ? (
+          <Dices className="size-[17px] -rotate-12 transition-transform group-hover:rotate-12" />
         ) : (
-          // Short / medium text: vertical roll-in
-          <AnimatePresence mode="wait" initial={false}>
-            <motion.span
-              key={punchline}
-              initial={prefersReducedMotion ? undefined : { y: 12, opacity: 0 }}
-              animate={{ y: 0, opacity: 1 }}
-              exit={prefersReducedMotion ? undefined : { y: -12, opacity: 0 }}
-              transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
-              className="block w-full overflow-hidden text-ellipsis whitespace-nowrap"
+          <>
+            {/* Hidden measuring copy, same font metrics as the visible text */}
+            <span
+              ref={measureRef}
+              aria-hidden
+              className="pointer-events-none absolute -z-10 whitespace-nowrap opacity-0"
             >
               {punchline}
-            </motion.span>
-          </AnimatePresence>
+            </span>
+
+            {overflowing ? (
+              // Long text: horizontal marquee scrolling
+              <motion.span
+                key={`marquee-${punchline}`}
+                initial={{ x: BUTTON_WIDTH }}
+                animate={{ x: -BUTTON_WIDTH }}
+                transition={{ duration: 6, ease: "linear", repeat: Infinity }}
+                className="block w-max whitespace-nowrap"
+              >
+                {punchline} | {punchline}
+              </motion.span>
+            ) : (
+              // Short / medium text: vertical roll-in
+              <AnimatePresence mode="wait" initial={false}>
+                <motion.span
+                  key={punchline}
+                  initial={prefersReducedMotion ? undefined : { y: 12, opacity: 0 }}
+                  animate={{ y: 0, opacity: 1 }}
+                  exit={prefersReducedMotion ? undefined : { y: -12, opacity: 0 }}
+                  transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
+                  className="block w-full overflow-hidden text-ellipsis whitespace-nowrap"
+                >
+                  {punchline}
+                </motion.span>
+              </AnimatePresence>
+            )}
+          </>
         )}
       </Button>
+
+      {compact && rewards.length > 0 && (
+        <span role="status" className="pointer-events-none absolute top-full right-0 z-10 w-max max-w-52 rounded-lg border bg-card px-2.5 py-1.5 text-xs shadow-sm">
+          {punchline}
+        </span>
+      )}
 
       {/* Floating rewards with random x offset, bounded to button edges */}
       <div className="pointer-events-none absolute inset-x-0 bottom-full mb-1">

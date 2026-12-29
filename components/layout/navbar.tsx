@@ -13,9 +13,9 @@ import {
   Sheet,
   SheetContent,
   SheetTrigger,
+  SheetTitle,
 } from "@/components/ui/sheet"
 import { ThemeToggle } from "@/components/theme-toggle"
-import { Sidebar } from "@/components/layout/sidebar"
 import { UserMenu } from "@/components/layout/user-menu"
 import { SearchCommand } from "@/components/search-command"
 import { FlowToggle } from "@/components/flow/flow-toggle"
@@ -29,24 +29,20 @@ import {
   ASPECT_RATIO_THRESHOLD,
   DRAWER_BREAKPOINT,
 } from "@/lib/hooks/use-aspect-ratio"
-import type { Danmaku } from "@prisma/client"
-import type { Post } from "@/lib/mdx"
-import type { FriendLinkItem } from "@/lib/friends"
-
 interface NavbarProps {
-  danmaku: Pick<Danmaku, "id" | "content" | "color" | "createdAt" | "userId">[]
-  posts: Post[]
+  mobileSidebar: React.ReactNode
+  posts: { slug: string; title: string }[]
   unreadCount?: number
-  friends: FriendLinkItem[]
 }
 
-export function Navbar({ danmaku, posts, unreadCount = 0, friends }: NavbarProps) {
+export function Navbar({ mobileSidebar, posts, unreadCount = 0 }: NavbarProps) {
   const pathname = usePathname()
   const { status } = useSession()
   const [loginHref, setLoginHref] = useState("/login")
   const [navOpen, setNavOpen] = useState(false)
   const viewport = useAspectRatio()
   const { aspectRatio } = viewport
+  const desktop = viewport.width >= DRAWER_BREAKPOINT
   const { hidden, collapse } = useNavbarVisibility()
   // 细长屏幕（比例 + 宽度双条件）：次要功能收起进"更多"
   const wideLayout =
@@ -122,10 +118,10 @@ export function Navbar({ danmaku, posts, unreadCount = 0, friends }: NavbarProps
     setLoginHref(`/login?callbackUrl=${encodeURIComponent(current)}`)
   }, [pathname])
 
-  // 切页时自动收起抽屉
+  // 切页或回到桌面布局时自动收起抽屉。
   useEffect(() => {
     setNavOpen(false)
-  }, [pathname])
+  }, [pathname, desktop])
 
   return (
     <header
@@ -134,7 +130,7 @@ export function Navbar({ danmaku, posts, unreadCount = 0, friends }: NavbarProps
         hidden && "-translate-y-full"
       )}
     >
-      <div ref={headerInnerRef} className="relative flex h-14 items-center justify-between px-4 md:px-6">
+      <div ref={headerInnerRef} className="relative flex h-14 items-center justify-between px-4 md:px-6 lg:max-[1190px]:px-3">
         {/* Left: mobile menu + desktop nav */}
         <div ref={leftGroupRef} className="flex items-center gap-1 md:flex-1">
           <Sheet open={navOpen} onOpenChange={setNavOpen}>
@@ -146,14 +142,16 @@ export function Navbar({ danmaku, posts, unreadCount = 0, friends }: NavbarProps
             </SheetTrigger>
             <SheetContent
               side="left"
-              className="flex w-[min(280px,calc(100vw-2rem))] max-w-full flex-col overflow-hidden p-0"
+              aria-describedby={undefined}
+              className="flex w-[min(280px,calc(100vw-2rem))] max-w-full flex-col gap-0 overflow-y-auto p-0"
             >
+              <SheetTitle className="sr-only">站点导航</SheetTitle>
               {/* Mobile nav drawer: 顶部导航列表 */}
               <div className="shrink-0 border-b border-border/60 p-4">
                 <p className="mb-2 font-mono text-[10px] tracking-widest text-accent">
                   // NAVIGATION
                 </p>
-                <nav className="flex flex-col gap-1">
+                <nav className="flex flex-col gap-1 [.ui-classic_&]:grid [.ui-classic_&]:grid-cols-2">
                   {siteConfig.nav.map((item) => {
                     const active = pathname === item.href
                     return (
@@ -169,7 +167,7 @@ export function Navbar({ danmaku, posts, unreadCount = 0, friends }: NavbarProps
                         )}
                         asChild
                       >
-                        <Link href={item.href}>{item.name}</Link>
+                        <Link href={item.href} onClick={() => setNavOpen(false)}>{item.name}</Link>
                       </Button>
                     )
                   })}
@@ -180,12 +178,14 @@ export function Navbar({ danmaku, posts, unreadCount = 0, friends }: NavbarProps
                   </div>
                 )}
               </div>
-              <Sidebar
-                danmaku={danmaku}
-                friends={friends}
-                forceExpanded
-                className="min-h-0 flex-1"
-              />
+              <div
+                className="flex flex-1 flex-col"
+                onClick={(event) => {
+                  if ((event.target as HTMLElement).closest('a[href^="/"]:not([target])')) setNavOpen(false)
+                }}
+              >
+                {mobileSidebar}
+              </div>
             </SheetContent>
           </Sheet>
 
@@ -205,7 +205,7 @@ export function Navbar({ danmaku, posts, unreadCount = 0, friends }: NavbarProps
                   variant="ghost"
                   size="sm"
                   className={cn(
-                    "group relative text-sm transition-colors",
+                    "group relative text-sm transition-colors lg:max-[1190px]:px-2",
                     active
                       ? "font-medium text-foreground"
                       : "text-muted-foreground hover:text-foreground"

@@ -57,10 +57,12 @@ export function playExploreTransition(
     scene.dispose()
   }
 
+  let aligned = false
   const alignToHero = () => {
     const hero = document.getElementById("hero-moon-canvas")
     const r = hero?.getBoundingClientRect()
     if (!r || !r.width || !r.height) return
+    aligned = true
     homeX = (r.left + r.width * 0.44) / W
     homeY = (r.top + r.height * 0.5) / H
     homeR = (r.height * moonRadiusFor(r.width, r.height)) / H
@@ -86,9 +88,9 @@ export function playExploreTransition(
     if (!swapped && t >= SWAP_AT) {
       swapped = true
       cb.onSwap()
-      /* 满幕下按 hero 实际几何重排月亮，淡出后无缝衔接 */
-      alignToHero()
     }
+    // router.refresh 异步提交首页，等新 hero 真正出现后再对齐一次。
+    if (swapped && !aligned) alignToHero()
     if (t >= DURATION) {
       if (!finished) {
         finished = true

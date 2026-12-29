@@ -49,7 +49,7 @@ export function DataStrip({
   posts,
   lastUpdate,
 }: {
-  posts: Post[]
+  posts: Pick<Post, "wordCount" | "imageCount">[]
   /** 站点最后更新时间（已格式化）：动态 / 博客 / 文库三者取最新 */
   lastUpdate: string
 }) {

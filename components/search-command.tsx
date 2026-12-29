@@ -37,7 +37,7 @@ const navigationItems: {
 ]
 
 interface SearchCommandProps {
-  posts?: Post[]
+  posts?: Pick<Post, "slug" | "title">[]
 }
 
 export function SearchCommand({ posts = [] }: SearchCommandProps) {

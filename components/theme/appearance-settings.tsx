@@ -1,6 +1,5 @@
 "use client"
 
-import { useEffect, useState } from "react"
 import { Check } from "lucide-react"
 
 import {
@@ -14,7 +13,7 @@ import {
   type BackgroundType,
   useBackground,
 } from "@/components/theme/background-provider"
-import { getUiTheme, type UiTheme } from "@/components/theme/ui-theme"
+import type { UiTheme } from "@/components/theme/ui-theme"
 import { useUiThemeTransition } from "@/components/theme/ui-theme-transition"
 import { cn } from "@/lib/utils"
 
@@ -64,13 +63,7 @@ export function AppearanceSettings({
   onOpenChange,
 }: AppearanceSettingsProps) {
   const { background, setBackground } = useBackground()
-  const { start } = useUiThemeTransition()
-  const [uiTheme, setUiTheme] = useState<UiTheme>("classic")
-
-  /* 每次打开时同步真实主题（切换后 class 已变） */
-  useEffect(() => {
-    if (open) setUiTheme(getUiTheme())
-  }, [open])
+  const { start, ui: uiTheme } = useUiThemeTransition()
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

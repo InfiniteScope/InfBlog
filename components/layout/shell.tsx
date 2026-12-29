@@ -1,9 +1,7 @@
 import { getDanmakuList } from "@/app/danmaku/actions"
 import { siteConfig } from "@/lib/config"
 import { getAllPosts } from "@/lib/mdx"
-import { getFriendLinks } from "@/lib/friends"
 import { getUnreadCount } from "@/app/messages/actions"
-import { Sidebar } from "@/components/layout/sidebar"
 import { Navbar } from "@/components/layout/navbar"
 import { SidebarCollapseProvider } from "@/components/layout/sidebar-collapse-provider"
 import { BackToTop } from "@/components/layout/back-to-top"
@@ -17,26 +15,35 @@ import {
 } from "@/components/layout/navbar-visibility-provider"
 import { FlowProvider } from "@/components/flow/flow-provider"
 
-interface ShellProps {
-  children: React.ReactNode
-}
-
-export async function Shell({ children }: ShellProps) {
-  const [danmaku, posts, unreadCount, friends] = await Promise.all([
+export async function getShellData() {
+  const [danmaku, posts, unreadCount] = await Promise.all([
     getDanmakuList(20),
     getAllPosts(),
     getUnreadCount(),
-    getFriendLinks(),
   ])
+  // 搜索仅需要标题和 slug，避免向每个页面序列化所有 MDX 正文。
+  return { danmaku, unreadCount, posts: posts.map(({ slug, title }) => ({ slug, title })) }
+}
 
+interface ShellProps {
+  children: React.ReactNode
+  backdrop?: React.ReactNode
+  sidebar: React.ReactNode
+  mobileSidebar: React.ReactNode
+  posts: { slug: string; title: string }[]
+  unreadCount: number
+}
+
+export function Shell({ children, backdrop, sidebar, mobileSidebar, posts, unreadCount }: ShellProps) {
   return (
     <MusicProvider>
-      <SidebarCollapseProvider sidebar={<Sidebar danmaku={danmaku} friends={friends} />}>
+      <SidebarCollapseProvider sidebar={sidebar}>
         <FlowProvider>
+          {backdrop}
           <MusicCollapseController />
           <NavbarVisibilityProvider>
             <NavbarExpandButton />
-            <Navbar danmaku={danmaku} posts={posts} unreadCount={unreadCount} friends={friends} />
+            <Navbar posts={posts} unreadCount={unreadCount} mobileSidebar={mobileSidebar} />
           </NavbarVisibilityProvider>
           <MusicPlayerOverlay />
           <main className="w-full min-w-0 flex-1 px-4 py-6 md:px-6 lg:px-8">

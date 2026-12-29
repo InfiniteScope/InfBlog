@@ -1,6 +1,7 @@
 import fs from "node:fs/promises"
 import path from "node:path"
 import matter from "gray-matter"
+import { cache } from "react"
 
 export interface Post {
   slug: string
@@ -36,7 +37,8 @@ export function computeContentMeta(content: string) {  const cjkMatches = conten
   }
 }
 
-export async function getAllPosts(): Promise<Post[]> {
+// 同一次服务端渲染中，导航搜索与列表共用一份读取结果。
+export const getAllPosts = cache(async function getAllPosts(): Promise<Post[]> {
   const files = await fs.readdir(postsDirectory)
   const mdxFiles = files.filter((file) => file.endsWith(".mdx"))
 
@@ -52,7 +54,7 @@ export async function getAllPosts(): Promise<Post[]> {
       new Date(b.updatedAt ?? b.date).getTime() -
       new Date(a.updatedAt ?? a.date).getTime()
   )
-}
+})
 
 export async function getPostBySlug(rawSlug: string): Promise<Post> {
   const slug = decodeURIComponent(rawSlug)

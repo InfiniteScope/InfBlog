@@ -18,3 +18,14 @@ export async function getFriendLinks(): Promise<FriendLinkItem[]> {
     select: { id: true, name: true, url: true, note: true, sortOrder: true },
   })
 }
+
+/** 经典名片只取最多四个站点的头像版本。展开后才查询文章。 */
+export async function getSidebarAvatars() {
+  return prisma.friendLink.findMany({
+    select: { id: true, name: true, avatarHash: true },
+    orderBy: [{ sortOrder: "asc" }, { id: "asc" }],
+    take: 4,
+  })
+}
+
+export type FriendAvatar = Awaited<ReturnType<typeof getSidebarAvatars>>[number]

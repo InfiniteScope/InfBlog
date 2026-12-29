@@ -26,7 +26,7 @@ export default function AdminLayout({
         </Button>
       </div>
 
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         <Button variant="outline" size="sm" asChild>
           <Link href="/admin/posts">
             <FileText className="mr-2 h-4 w-4" />
