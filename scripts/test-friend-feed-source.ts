@@ -221,3 +221,30 @@ test("逐跳校验地址，跟随 /feed/ 的规范化跳转，支持增量请求
     syncBuiltinESMExports()
   }
 })
+
+test("HTTPS 握手超时区别于 DNS 和正文下载，错误不含源地址", async (t) => {
+  const { EventEmitter } = await import("node:events")
+  const abort = new AbortController()
+  const request = t.mock.method(https, "get", () => {
+    const req = new EventEmitter()
+    queueMicrotask(() => {
+      const sock = new EventEmitter()
+      req.emit("socket", sock)
+      sock.emit("lookup")
+      sock.emit("connect")
+      abort.abort(new DOMException("test", "TimeoutError"))
+      req.emit("error", new Error("do not expose " + feedUrl))
+    })
+    return req
+  })
+  syncBuiltinESMExports()
+  try {
+    await assert.rejects(
+      loadFriendFeed({ url: site, feedUrl, signal: abort.signal }),
+      { message: "订阅源 HTTPS 握手超时", phase: "TLS" }
+    )
+  } finally {
+    request.mock.restore()
+    syncBuiltinESMExports()
+  }
+})

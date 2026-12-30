@@ -18,7 +18,16 @@ func textHeight(h int) int {
 	}
 	return h - 1
 }
-func lastLine(p *pane, h int) int { return max(0, len(p.lines)-textHeight(h)) }
+func lastLine(p *pane, h int) int {
+	end := len(p.lines) - textHeight(h)
+	if p.dockRows == 0 || len(p.figures) == 0 {
+		return max(0, end)
+	}
+	// Allow the final text to clear the preview, but never scroll through
+	// the empty rows of a preview that's no longer in view.
+	leave := p.figures[len(p.figures)-1].Row + min(p.dockRows, 6) + 1
+	return max(0, end, min(end+p.dockRows, leave))
+}
 
 func (m *model) details(row content.Entry) string {
 	var meta []string
@@ -34,6 +43,10 @@ func (m *model) details(row content.Entry) string {
 func (m *model) illustrate(b box, lines []string, images *[]tea.Image, x, y int) {
 	p := b.pane
 	if p.focus != reading || p.doc == nil || m.mode == "?" || p.rendered != paperWidth(b.w) {
+		return
+	}
+	if p.dockRows > 0 {
+		m.dock(b, lines, images, x, y)
 		return
 	}
 	top := b.h - textHeight(b.h)
@@ -103,7 +116,12 @@ func (m *model) paper(b box) []string {
 		if state != "" {
 			lines[top] = margin + m.fg(muted, state)
 		} else {
-			for i, line := range window(p.lines, p.scroll, b.h-top) {
+			start := bound(p.scroll, len(p.lines))
+			room := b.h - top
+			if p.dockIndex(b.h) >= 0 {
+				room -= p.dockRows
+			}
+			for i, line := range p.lines[start:min(len(p.lines), start+room)] {
 				if p.match == p.scroll+i && p.term != "" {
 					// A match may straddle Markdown formatting escapes.
 					lines[top+i] = spaces(len(margin)-2) + m.fg(gold, "› ") + m.badge(gold, fit(ansi.Strip(line), width))

@@ -71,6 +71,24 @@ export function pictureFile(stamp: string, size: PictureSize) {
   return cachePath("pictures", digest(stamp, String(size)))
 }
 
+// Version the sidecar independently: a rollout can reuse already-rendered PNGs.
+export function webpFile(stamp: string, size: PictureSize) {
+  return cachePath("pictures", digest("vp8l-exact-v1", stamp, String(size)))
+}
+
+export function bareLosslessWebp(data: Buffer) {
+  if (
+    data.length < 25 ||
+    data.toString("latin1", 0, 4) !== "RIFF" ||
+    data.readUInt32LE(4) !== data.length - 8 ||
+    data.toString("latin1", 8, 16) !== "WEBPVP8L" ||
+    data[20] !== 0x2f
+  )
+    return false
+  const len = data.readUInt32LE(16)
+  return 20 + len + (len & 1) === data.length
+}
+
 type StoryKey = { id: string; url: string }
 export function readingFile(folder: "tech" | "feed", item: StoryKey) {
   return cachePath("reading", digest(folder, item.id, item.url))

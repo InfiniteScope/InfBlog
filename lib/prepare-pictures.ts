@@ -7,6 +7,8 @@ import { visit } from "unist-util-visit"
 import { terminalMarkdown } from "./terminal-markdown"
 import {
   cachePath,
+  bareLosslessWebp,
+  webpFile,
   digest,
   pictureInput,
   pictureFile,
@@ -128,11 +130,94 @@ export async function renderPicture(data: Buffer, size: PictureSize) {
   return Buffer.concat([Buffer.from([scale < 1 ? 1 : 0]), png])
 }
 
+// Encode from the exact PNG, never from a second resize. Preserve even RGB
+// under fully transparent pixels. An empty sidecar records a deliberate skip.
+async function losslessVariant(png: Buffer, size: PictureSize) {
+  const input = png.subarray(1)
+  const options = {
+    limitInputPixels: pixels[size] + size,
+    failOn: "error" as const,
+  }
+  const encoded = await sharp(input, options)
+    .webp({ lossless: true, exact: true, effort: 2 })
+    .toBuffer()
+  if (encoded.length >= input.length || !bareLosslessWebp(encoded))
+    return Buffer.alloc(0)
+  const unpack = (data: Buffer) =>
+    sharp(data, options)
+      .ensureAlpha()
+      .raw()
+      .toBuffer({ resolveWithObject: true })
+  const base = await unpack(input)
+  const decoded = await unpack(encoded)
+  if (
+    base.info.width !== decoded.info.width ||
+    base.info.height !== decoded.info.height ||
+    !base.data.equals(decoded.data)
+  )
+    return Buffer.alloc(0)
+  return Buffer.concat([png.subarray(0, 1), encoded])
+}
+
+type Rendition = { png: string; webp: string; size: PictureSize; bytes: number }
+
+// First reserve the space needed by all legacy PNGs. Prefer 1280 when only
+// some variants can fit. Work serially and never hold several decoded photos.
+async function addVariants(
+  renditions: Rendition[],
+  keep: Set<string>,
+  remaining: number
+) {
+  const stats = { webpCreated: 0, webpReused: 0, webpSkipped: 0, webpBytes: 0 }
+  renditions.sort((a, b) => b.size - a.size)
+  const pending: Rendition[] = []
+  for (const item of renditions) {
+    const st = await fs.lstat(item.webp).catch(() => null)
+    if (
+      !st?.isFile() ||
+      st.size >= item.bytes ||
+      (st.size > 0 && st.size < 26)
+    ) {
+      pending.push(item)
+      continue
+    }
+    if (stats.webpBytes + st.size <= remaining) {
+      keep.add(item.webp)
+      stats.webpBytes += st.size
+      if (st.size) stats.webpReused++
+      else stats.webpSkipped++
+    } else stats.webpSkipped++
+  }
+  await pruneCache("pictures", keep)
+  for (const item of pending) {
+    // Reserve the full PNG size before encoding to avoid repeating work when
+    // the disk budget is exhausted.
+    if (stats.webpBytes + item.bytes > remaining) {
+      stats.webpSkipped++
+      continue
+    }
+    try {
+      const candidate = await losslessVariant(
+        await fs.readFile(item.png),
+        item.size
+      )
+      await writeCache(item.webp, candidate)
+      stats.webpBytes += candidate.length
+      if (candidate.length) stats.webpCreated++
+      else stats.webpSkipped++
+    } catch {
+      stats.webpSkipped++
+    }
+  }
+  return stats
+}
+
 export async function preparePictures() {
   sharp.concurrency(1)
   sharp.cache(false)
   const keep = new Set<string>()
   const sources = await publishedImages(keep)
+  const renditions: Rendition[] = []
   let bytes = 0,
     created = 0,
     reused = 0,
@@ -147,6 +232,7 @@ export async function preparePictures() {
       let input: Buffer | undefined
       for (const size of sizes) {
         const out = pictureFile(source.stamp, size)
+        const webp = webpFile(source.stamp, size)
         const st = await fs.lstat(out).catch(() => null)
         if (
           st?.isFile() &&
@@ -155,6 +241,7 @@ export async function preparePictures() {
         ) {
           keep.add(out)
           bytes += st.size
+          renditions.push({ png: out, webp, size, bytes: st.size })
           reused++
           continue
         }
@@ -172,12 +259,20 @@ export async function preparePictures() {
         await writeCache(out, data)
         keep.add(out)
         bytes += data.length
+        renditions.push({ png: out, webp, size, bytes: data.length })
         created++
       }
     } catch {
       skipped++
     }
   }
-  await pruneCache("pictures", keep)
-  return { pictures: sources.size, created, reused, skipped, bytes }
+  const variants = await addVariants(renditions, keep, maxBytes - bytes)
+  return {
+    pictures: sources.size,
+    created,
+    reused,
+    skipped,
+    bytes,
+    ...variants,
+  }
 }

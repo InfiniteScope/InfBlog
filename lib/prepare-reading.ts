@@ -1,3 +1,4 @@
+import { FeedTimeout } from "./friend-feed-source"
 import { prisma } from "./prisma"
 import { terminalIndex } from "./terminal-data"
 import {
@@ -12,17 +13,87 @@ import {
 import {
   loadReadingFeed,
   loadReadingPage,
+  loadPaperAbstracts,
+  paperID,
+  hnStoryID,
+  loadHNStory,
   type ReadingText,
 } from "./reading-extract"
 type Entry = { id: string; url: string; summary: string }
-type Site = { url: string; feedUrl: string | null }
+type Site = {
+  url: string
+  feedUrl: string | null
+  papers?: boolean
+  hn?: boolean
+  pageRule?: RegExp
+}
 type Source = { site: Site; items: Entry[] }
 type Group = "tech" | "feed"
-export const newsSources = new Map([
-  ["www.ithome.com", "https://www.ithome.com/rss/"],
-  ["www.ifanr.com", "https://www.ifanr.com/feed"],
-  ["arstechnica.com", "https://feeds.arstechnica.com/arstechnica/index"],
+
+// Unreviewed Hacker News destinations, account pages and third-party app
+// links never become fetch targets. Only named publishers issue requests.
+const techSites = new Map<
+  string,
+  { feedUrl: string | null; pageRule?: RegExp }
+>([
+  ["www.ithome.com", { feedUrl: "https://www.ithome.com/rss/" }],
+  [
+    "www.ifanr.com",
+    { feedUrl: "https://www.ifanr.com/feed", pageRule: /^\/\d{1,12}\/?$/ },
+  ],
+  [
+    "arstechnica.com",
+    { feedUrl: "https://feeds.arstechnica.com/arstechnica/index" },
+  ],
+  ["sspai.com", { feedUrl: "https://sspai.com/feed" }],
+  [
+    "serce.me",
+    {
+      feedUrl: "https://serce.me/feed.xml",
+      pageRule: /^\/posts\/\d{4}-\d\d-\d\d-[a-z0-9-]{1,160}\/?$/,
+    },
+  ],
+  [
+    "hkattelu.com",
+    { feedUrl: null, pageRule: /^\/blog\/[a-z0-9-]{1,160}\/?$/ },
+  ],
 ])
+
+export function techSource(url: string): Site {
+  const fallback = { url: "", feedUrl: null }
+  if (hnStoryID(url))
+    return { url: "https://news.ycombinator.com", feedUrl: null, hn: true }
+  if (paperID(url))
+    return { url: "https://arxiv.org", feedUrl: null, papers: true }
+  let target: URL
+  try {
+    target = new URL(url)
+  } catch {
+    return fallback
+  }
+  if (
+    target.protocol !== "https:" ||
+    target.username ||
+    target.password ||
+    target.port ||
+    target.href !== url
+  )
+    return fallback
+  const site = techSites.get(target.hostname)
+  if (!site) return fallback
+  // The URL on the public record can include a query. It is only an
+  // in-memory lookup key for a fixed RSS source, never an outbound URL.
+  if (
+    target.search ||
+    target.hash ||
+    (site.pageRule && !site.pageRule.test(target.pathname))
+  ) {
+    return site.feedUrl
+      ? { url: target.origin, feedUrl: site.feedUrl }
+      : fallback
+  }
+  return { ...site, url: target.origin }
+}
 
 // Configured publishers only. Unrecognized publishers still get the digest summary.
 export function permittedPage(site: Site, url: string) {
@@ -35,6 +106,7 @@ export function permittedPage(site: Site, url: string) {
       !page.username &&
       !page.password &&
       !page.search &&
+      (!site.pageRule || site.pageRule.test(page.pathname)) &&
       page.hostname === home.hostname &&
       page.pathname !== "/"
     )
@@ -46,7 +118,7 @@ export function permittedPage(site: Site, url: string) {
 async function collect(folder: Group) {
   const grouped = new Map<string, Source>()
   const add = (site: Site, entry: Entry) => {
-    const key = site.url
+    const key = site.url + (site.pageRule ? "#posts" : "")
     let group = grouped.get(key)
     if (!group) grouped.set(key, (group = { site, items: [] }))
     group.items.push(entry)
@@ -55,9 +127,7 @@ async function collect(folder: Group) {
     const tech = await terminalIndex("tech")
     if (!tech) return null
     for (const item of tech.slice(0, 40)) {
-      const u = new URL(item.url)
-      const feedUrl = newsSources.get(u.hostname)
-      add({ url: feedUrl ? u.origin : "", feedUrl: feedUrl || null }, item)
+      add(techSource(item.url), item)
     }
   } else {
     const rows = await prisma.friendFeedEntry.findMany({
@@ -113,6 +183,8 @@ export async function prepareReading() {
     pages: 0,
     feeds: 0,
     failedFeeds: 0,
+    handshakeTimeouts: 0,
+    hnRequests: 0,
     delayed: 0,
   }
   const start = Date.now()
@@ -133,13 +205,19 @@ export async function prepareReading() {
         if (
           prior &&
           start - prior.checked <
-            (prior.kind === "article" ? 18 : prior.kind === "summary" ? 6 : 2) *
+            (site.hn
+              ? 0.5
+              : prior.kind === "article"
+                ? 18
+                : prior.kind === "summary"
+                  ? 6
+                  : 2) *
               hour
         ) {
           counts[folder][prior.kind]++
           continue
         }
-        pending.push({ file, item })
+        pending.push({ file, item, prior })
       }
       if (!pending.length) continue
       if (Date.now() >= deadline) {
@@ -147,28 +225,62 @@ export async function prepareReading() {
         continue
       }
       let feed = new Map<string, ReadingText>()
-      if (site.feedUrl) {
+      let offlineOrigin = false
+      if (site.papers || site.feedUrl) {
         counts.feeds++
         try {
-          feed = await loadReadingFeed(
-            {
-              url: site.url,
-              feedUrl: site.feedUrl,
-              signal: AbortSignal.timeout(11000),
-            },
-            new Set(pending.map(({ item }) => item.url))
-          )
-        } catch {
+          const wanted = new Set(pending.map(({ item }) => item.url))
+          if (site.papers) feed = await loadPaperAbstracts(wanted)
+          else if (site.feedUrl)
+            feed = await loadReadingFeed(
+              {
+                url: site.url,
+                feedUrl: site.feedUrl,
+                fixedFeed: folder === "tech",
+                signal: AbortSignal.timeout(11000),
+              },
+              wanted
+            )
+        } catch (error) {
           counts.failedFeeds++
+          if (error instanceof FeedTimeout && error.phase === "TLS")
+            counts.handshakeTimeouts++
+          if (
+            error instanceof FeedTimeout &&
+            ["DNS", "TCP", "TLS"].includes(error.phase) &&
+            site.feedUrl
+          ) {
+            try {
+              offlineOrigin =
+                new URL(site.feedUrl).origin === new URL(site.url).origin
+            } catch {}
+          }
         }
       }
       // One page at a time; prioritize new items and never request a page on reader input.
       let consecutiveFailures = 0
-      for (const { file, item } of pending) {
+      for (const { file, item, prior } of pending) {
+        // Repeating the same TLS handshake for every story cannot supply a body.
+        // Retain the previous result only through its original expiry window.
+        if (offlineOrigin && prior && prior.kind !== "unavailable") {
+          await writeCache(file, JSON.stringify({ ...prior, checked: start }))
+          counts[folder][prior.kind]++
+          continue
+        }
         const entry = feed.get(item.url)
         let page: ReadingText | null = null
+        if (site.hn) {
+          if (counts.hnRequests >= 6 || Date.now() >= deadline) {
+            counts.delayed++
+            continue
+          }
+          counts.hnRequests++
+          page = await loadHNStory(item.url)
+        }
         if (
+          !offlineOrigin &&
           entry?.kind !== "article" &&
+          (folder === "feed" || site.pageRule) &&
           permittedPage(site, item.url) &&
           consecutiveFailures < 2
         ) {
@@ -183,7 +295,8 @@ export async function prepareReading() {
               await new Promise((resolve) => setTimeout(resolve, 550))
             page = await loadReadingPage(
               item.url,
-              AbortSignal.timeout(6500)
+              AbortSignal.timeout(6500),
+              site.pageRule
             ).catch(() => null)
             consecutiveFailures = page ? 0 : consecutiveFailures + 1
           }

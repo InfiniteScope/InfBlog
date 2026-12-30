@@ -147,6 +147,21 @@ async function readBody(response: IncomingMessage, kind: DocumentKind) {
   return Buffer.concat(chunks, discover ? Math.min(size, MAX_HTML) : size)
 }
 
+// Classify failures without retaining a host, raw URL or request details.
+export class FeedTimeout extends Error {
+  constructor(readonly phase: "DNS" | "TCP" | "TLS" | "headers" | "body") {
+    super(
+      {
+        DNS: "订阅源域名解析超时",
+        TCP: "订阅源连接超时",
+        TLS: "订阅源 HTTPS 握手超时",
+        headers: "订阅源等待响应超时",
+        body: "订阅源下载超时",
+      }[phase]
+    )
+  }
+}
+
 async function download(
   start: string,
   source: Source,
@@ -179,11 +194,31 @@ async function download(
     }
     const get = new URL(url).protocol === "https:" ? httpsGet : httpGet
     const response = await new Promise<IncomingMessage>((resolve, reject) => {
-      get(
+      const https = get === httpsGet
+      let phase: FeedTimeout["phase"] = "DNS"
+      const request = get(
         url,
         { agent: false, headers, signal, lookup: publicLookup },
         resolve
-      ).on("error", reject)
+      )
+      request.on("socket", (socket) => {
+        socket.once("lookup", () => {
+          phase = "TCP"
+        })
+        socket.once("connect", () => {
+          phase = https ? "TLS" : "headers"
+        })
+        if (https)
+          socket.once("secureConnect", () => {
+            phase = "headers"
+          })
+      })
+      request.on("error", (error) => {
+        const timeout =
+          signal.reason?.name === "TimeoutError" ||
+          (error as NodeJS.ErrnoException).code === "ETIMEDOUT"
+        reject(timeout ? new FeedTimeout(phase) : error)
+      })
     })
     try {
       const { statusCode: status = 0, headers: result } = response
@@ -202,7 +237,13 @@ async function download(
       if (kind === "robots" && (status === 404 || status === 410))
         return { url, headers: result, body: null }
       if (status !== 200) throw new Error(`站点返回 HTTP ${status}`)
-      return { url, headers: result, body: await readBody(response, kind) }
+      try {
+        return { url, headers: result, body: await readBody(response, kind) }
+      } catch (err) {
+        if (signal.reason?.name === "TimeoutError")
+          throw new FeedTimeout("body")
+        throw err
+      }
     } finally {
       response.destroy()
     }

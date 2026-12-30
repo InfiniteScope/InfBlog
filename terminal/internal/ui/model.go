@@ -106,19 +106,19 @@ const (
 )
 
 type pane struct {
-	seek                  float64
-	folder, filter, slug  string
-	index                 int
-	focus                 focus
-	previous              focus
-	doc                   *article
-	lines                 []string
-	figures               []content.Figure
-	figureRows, pageRows  int
-	rendered, rendering   int
-	scroll, previewScroll int
-	term                  string
-	match                 int
+	seek                           float64
+	folder, filter, slug           string
+	index                          int
+	focus                          focus
+	previous                       focus
+	doc                            *article
+	lines                          []string
+	figures                        []content.Figure
+	figureRows, pageRows, dockRows int
+	rendered, rendering            int
+	scroll, previewScroll          int
+	term                           string
+	match                          int
 }
 
 type tab struct {
@@ -314,7 +314,7 @@ func (p *pane) leave() {
 	p.doc = nil
 	p.lines = nil
 	p.figures = nil
-	p.figureRows, p.pageRows = 0, 0
+	p.figureRows, p.pageRows, p.dockRows = 0, 0, 0
 	p.rendered, p.rendering = 0, 0
 	p.scroll, p.previewScroll = 0, 0
 	p.term = ""
@@ -428,8 +428,15 @@ func (m *model) reflow() tea.Cmd {
 		}
 		w := paperWidth(b.w)
 		rows := 0
+		p.dockRows = 0
 		if len(a.images) != 0 {
-			rows = inlineRows(w, textHeight(b.h))
+			height := textHeight(b.h)
+			rows = inlineRows(w, height)
+			protocol := m.photos.support.Protocol
+			if height >= 4 && (protocol == tea.ImageProtocolSixel || protocol == tea.ImageProtocolITerm2) {
+				p.dockRows = min(rows, height/2)
+				rows = 0
+			}
 		}
 		if p.rendering != 0 {
 			continue
@@ -442,6 +449,9 @@ func (m *model) reflow() tea.Cmd {
 				p.scroll = lastLine(p, b.h)
 			}
 			p.pageRows = textHeight(b.h)
+			if end := lastLine(p, b.h); end > 0 {
+				p.pageRows = len(p.lines) - end
+			}
 			if p.seek > 0 {
 				p.scroll = int(float64(lastLine(p, b.h))*p.seek + .5)
 				p.seek = 0

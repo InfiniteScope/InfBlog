@@ -8,6 +8,10 @@ import { preparePictures, imageSources } from "../lib/prepare-pictures"
 import { selectReading, permittedPage } from "../lib/prepare-reading"
 import {
   readStory,
+  pictureInput,
+  pictureFile,
+  webpFile,
+  bareLosslessWebp,
   readingFile,
   writeCache,
   pixels,
@@ -71,23 +75,72 @@ test("offline preparation, exact endpoint contract, stale cache and isolation", 
       "content/posts/sample.mdx",
       "---\ntitle: hello\n---\n![art](" + src + ")"
     )
-    function get(name = src, size = 1024, headers?: Record<string, string>) {
+    function get(
+      name = src,
+      size = 1024,
+      headers?: Record<string, string>,
+      auto = false
+    ) {
       return GET(
         new Request(
           "http://localhost/api/terminal/image?" +
-            new URLSearchParams({ src: name, size: String(size) }),
+            new URLSearchParams({
+              src: name,
+              size: String(size),
+              ...(auto ? { format: "auto" } : {}),
+            }),
           { headers }
         )
       )
     }
     assert.equal((await get()).status, 404)
-    assert.equal((await preparePictures()).created, 3)
-    assert.equal((await preparePictures()).reused, 3)
+    const first = await preparePictures()
+    assert.equal(first.created, 3)
+    assert.equal(first.webpCreated, 3)
+    const second = await preparePictures()
+    assert.equal(second.reused, 3)
+    assert.equal(second.webpReused, 3)
+    assert.equal(second.webpCreated, 0)
+    const stamp = (await pictureInput(src))!.stamp
+    const accept = "image/webp, image/png"
+    const fetchWebp = (n: number, headers: Record<string, string> = {}) =>
+      get(src, n, { accept, ...headers }, true)
+    assert.equal(
+      (await get(src, 1024, { accept })).headers.get("Content-Type"),
+      "image/png"
+    )
+    for (const value of [
+      "*/*",
+      "image/*",
+      "image/webp;q=0, */*",
+      "image/webp; q=0.000, image/png",
+    ]) {
+      const fallback = await fetchWebp(1024, { accept: value })
+      assert.equal(fallback.headers.get("Content-Type"), "image/png")
+      assert.equal(fallback.headers.get("vary"), "Accept")
+    }
     for (const n of sizes) {
       const r = await get(src, n)
       assert.equal(r.status, 200)
       assert.equal(r.headers.get("X-InfBlog-Resized"), "1")
-      const info = await sharp(Buffer.from(await r.arrayBuffer())).metadata()
+      const baseline = Buffer.from(await r.arrayBuffer())
+      const info = await sharp(baseline).metadata()
+      const w = await fetchWebp(n, { "if-none-match": r.headers.get("etag")! })
+      assert.equal(w.status, 200)
+      assert.equal(w.headers.get("content-type"), "image/webp")
+      assert.equal(w.headers.get("vary"), "Accept")
+      assert.equal(w.headers.get("X-InfBlog-Resized"), "1")
+      assert.notEqual(w.headers.get("etag"), r.headers.get("etag"))
+      const webp = Buffer.from(await w.arrayBuffer())
+      assert(webp.length < baseline.length)
+      assert(bareLosslessWebp(webp))
+      const rgba = (data: Buffer) => sharp(data).ensureAlpha().raw().toBuffer()
+      assert((await rgba(baseline)).equals(await rgba(webp)))
+      const cached = await fetchWebp(n, {
+        "if-none-match": w.headers.get("etag")!,
+      })
+      assert.equal(cached.status, 304)
+      assert.equal(cached.headers.get("vary"), "Accept")
       assert.equal(info.format, "png")
       assert(!info.exif)
       assert(info.width <= n && info.width * info.height <= pixels[n])
@@ -105,7 +158,51 @@ test("offline preparation, exact endpoint contract, stale cache and isolation", 
     ])
       assert.equal((await get(target)).status, 404)
     assert.equal((await get(src, 2048)).status, 404)
+    // Simulate an existing previous-release PNG, including RGB below fully transparent pixels.
+    const raw = Buffer.alloc(128 * 128 * 4)
+    for (let i = 0; i < raw.length; i += 4) {
+      raw[i] = i % 173
+      raw[i + 1] = i % 191
+      raw[i + 2] = i % 251
+      raw[i + 3] = ((i / 4) % 4) * 85
+    }
+    const old = await sharp(raw, {
+      raw: { width: 128, height: 128, channels: 4 },
+    })
+      .png()
+      .toBuffer()
+    await fs.writeFile(
+      pictureFile(stamp, 512),
+      Buffer.concat([Buffer.from([0]), old])
+    )
+    await fs.unlink(webpFile(stamp, 512))
+    assert.equal(
+      (await fetchWebp(512)).headers.get("content-type"),
+      "image/png"
+    )
+    const upgrade = await preparePictures()
+    assert.equal(upgrade.reused, 3)
+    assert.equal(upgrade.webpCreated, 1)
+    const migrated = await fetchWebp(512)
+    assert.equal(migrated.headers.get("content-type"), "image/webp")
+    assert.equal(migrated.headers.get("X-InfBlog-Resized"), "0")
+    assert(
+      raw.equals(
+        await sharp(Buffer.from(await migrated.arrayBuffer()))
+          .ensureAlpha()
+          .raw()
+          .toBuffer()
+      )
+    )
+    await fs.writeFile(webpFile(stamp, 512), Buffer.alloc(50))
+    assert.equal(
+      (await fetchWebp(512)).headers.get("content-type"),
+      "image/png"
+    )
     await fs.writeFile(file, Buffer.from("bad"))
+    assert.equal((await fetchWebp(512)).status, 404)
+    await preparePictures()
+    assert.equal(await fs.stat(webpFile(stamp, 512)).catch(() => null), null)
     assert.equal((await get()).status, 404)
     const row = { id: "21", url: "https://first.example/post", summary: "消息" }
     const story = readingFile("feed", row),

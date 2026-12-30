@@ -302,3 +302,58 @@ func TestPictureResolutionTracksWindow(t *testing.T) {
 		t.Fatal("unnecessary full decode in a character terminal")
 	}
 }
+
+// On Windows Terminal a moved Sixel is erased, then uploaded again. The
+// reading position can change; the placement and pixel identity must not.
+func TestSixelScrollUsesStablePlacement(t *testing.T) {
+	for _, proto := range []tea.ImageProtocol{tea.ImageProtocolSixel, tea.ImageProtocolITerm2} {
+		s := &illustratedSite{article: strings.Repeat("prefix\n\n", 4) + "![River](/images/one.png)\n\n" + strings.Repeat("body\n\n", 38) + "![Forest](/images/two.png)\n\nLast paragraph."}
+		m := newModel(t.Context(), s, "posts", "", "", true)
+		run(m, m.Init())
+		send(m, tea.WindowSizeMsg{Width: 108, Height: 35})
+		send(m, tea.ImageSupportMsg{Protocol: proto, CellWidth: 8, CellHeight: 16})
+		press(m, tea.KeyEnter)
+		p := m.active()
+		if len(p.figures) != 2 || p.figureRows != 0 || p.dockRows < 3 || len(m.View().Images) != 1 {
+			t.Fatalf("missing dock: %+v", p.figures)
+		}
+		first := m.View().Images[0]
+		for _, key := range "jjjjkkkkjjjkkk" {
+			before := p.scroll
+			typeText(m, string(key))
+			if before == p.scroll {
+				t.Fatal("no motion")
+			}
+			all := m.View().Images
+			if len(all) != 1 || first.Image != all[0].Image || first.X != all[0].X || first.Y != all[0].Y || first.Height != all[0].Height || *first.Clip != *all[0].Clip {
+				t.Fatal("overlay moved on scroll")
+			}
+		}
+		// No gap in reading progress when the final figure consumes rows.
+		for p.scroll < lastLine(p, m.box().h) {
+			before := p.scroll
+			typeText(m, "j")
+			if p.scroll != before+1 {
+				t.Fatalf("skipped %d -> %d", before, p.scroll)
+			}
+		}
+		if !strings.Contains(m.View().Content, "Last paragraph.") || len(m.View().Images) != 1 {
+			t.Fatal("last lines hidden behind image")
+		}
+		typeText(m, "i")
+		if m.photos.index != 1 {
+			t.Fatal("gallery opened wrong image")
+		}
+		press(m, tea.KeyEsc)
+		send(m, tea.WindowSizeMsg{Width: 42, Height: 16})
+		screenFits(t, m)
+		typeText(m, "G")
+		if !strings.Contains(m.View().Content, "Last paragraph.") {
+			t.Fatal("resize hid final text")
+		}
+		send(m, tea.ImageSupportMsg{Protocol: tea.ImageProtocolKitty, CellWidth: 8, CellHeight: 16})
+		if p.dockRows != 0 || p.figureRows == 0 {
+			t.Fatal("Kitty should retain moving inline placement")
+		}
+	}
+}

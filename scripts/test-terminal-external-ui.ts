@@ -82,7 +82,7 @@ test("图片档位仅用于本站平铺的上传图片，保留放大所用原�
   )
   assert.match(
     html,
-    /src="\/api\/terminal\/image\?src=%2Fuploads%2Fphoto-1\.png&amp;size=1024"/
+    /src="\/api\/terminal\/image\?src=%2Fuploads%2Fphoto-1\.png&amp;size=1024&amp;format=auto"/
   )
   assert.match(html, /loading="lazy"/)
   assert.match(html, /512w/)

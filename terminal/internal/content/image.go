@@ -115,7 +115,7 @@ func (c *Client) ImageVariant(ctx context.Context, raw string, longest int) (ima
 			size = ArticleSide
 		}
 		preview := c.base.JoinPath("api", "terminal", "image")
-		preview.RawQuery = url.Values{"src": {p}, "size": {strconv.Itoa(size)}}.Encode()
+		preview.RawQuery = url.Values{"src": {p}, "size": {strconv.Itoa(size)}, "format": {"auto"}}.Encode()
 		// Bound the additional wait on older servers or a cold image cache.
 		probe, cancel := context.WithTimeout(ctx, 3*time.Second)
 		img, reduced, err := c.fetchImage(probe, preview, format, longest, true)
@@ -139,9 +139,10 @@ func (c *Client) fetchImage(ctx context.Context, target *url.URL, format string,
 	if err != nil {
 		return nil, false, errors.New("插图地址无效")
 	}
-	req.Header.Set("Accept", "image/"+format)
-	if preset && format != "png" {
-		req.Header.Set("Accept", "image/png, image/"+format)
+	if preset {
+		req.Header.Set("Accept", "image/webp, image/png")
+	} else {
+		req.Header.Set("Accept", "image/"+format)
 	}
 	response, err := c.http.Do(req)
 	if err != nil {
@@ -155,8 +156,13 @@ func (c *Client) fetchImage(ctx context.Context, target *url.URL, format string,
 		return nil, false, errors.New("插图超过 2 MiB 上限")
 	}
 	kind, _, err := mime.ParseMediaType(response.Header.Get("Content-Type"))
-	if preset && kind == "image/png" {
-		format = "png"
+	if preset {
+		switch kind {
+		case "image/png", "image/webp":
+			format = strings.TrimPrefix(kind, "image/")
+		default:
+			return nil, false, errors.New("插图格式不匹配")
+		}
 	}
 	if err != nil || kind != "image/"+format {
 		return nil, false, errors.New("插图格式不匹配")
@@ -164,6 +170,11 @@ func (c *Client) fetchImage(ctx context.Context, target *url.URL, format string,
 	data, err := readLimited(response.Body)
 	if err != nil {
 		return nil, false, err
+	}
+	// Renditions strip metadata and encode lossless WebP in a simple VP8L
+	// chunk. Keep original uploads independent of this stricter contract.
+	if preset && format == "webp" && (len(data) < 16 || string(data[12:16]) != "VP8L") {
+		return nil, false, errors.New("插图无法识别")
 	}
 	cfg, actual, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil || actual != format {

@@ -246,9 +246,9 @@ func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
 	case "end", "G":
 		return m.move(1 << 29)
 	case "pgdown", "space", "ctrl+f":
-		return m.move(max(1, m.box().h-3))
+		return m.move(m.pageStep())
 	case "pgup", "ctrl+b":
-		return m.move(-max(1, m.box().h-3))
+		return m.move(-m.pageStep())
 	case "h", "left":
 		if p.focus == files {
 			p.focus = directories

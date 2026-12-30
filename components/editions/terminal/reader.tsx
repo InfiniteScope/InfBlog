@@ -48,7 +48,8 @@ export function ReaderImage({
       "/api/terminal/image?src=" +
       encodeURIComponent(url.pathname) +
       "&size=" +
-      width
+      width +
+      "&format=auto"
     const image = (
       <img
         loading="lazy"

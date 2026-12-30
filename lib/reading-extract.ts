@@ -213,7 +213,12 @@ function classify(text: string, article: boolean): ReadingText {
 }
 
 export async function loadReadingFeed(
-  source: { url: string; feedUrl: string; signal?: AbortSignal },
+  source: {
+    url: string
+    feedUrl: string
+    signal?: AbortSignal
+    fixedFeed?: boolean
+  },
   wanted?: ReadonlySet<string>
 ): Promise<Map<string, ReadingText>> {
   const data = new Map<string, ReadingText>()
@@ -226,6 +231,7 @@ export async function loadReadingFeed(
     "feed",
     signal,
     (next) =>
+      (!source.fixedFeed || next.origin === target.origin) &&
       !next.port &&
       !next.search &&
       !(target.protocol === "https:" && next.protocol !== "https:")
@@ -238,12 +244,125 @@ export async function loadReadingFeed(
     const full = normalize(article, false)
     const value = full || normalize(summary, false)
     if (!value) return
-    const syndicatedPreview = new URL(key).hostname === "arstechnica.com"
+    const host = new URL(key).hostname
+    const syndicatedPreview = host === "arstechnica.com" || host === "sspai.com"
     const result = classify(value, !!full && !syndicatedPreview)
     remaining -= result.content.length
     data.set(key, result)
   })
   return data
+}
+
+export function hnStoryID(url: string) {
+  return /^https:\/\/news\.ycombinator\.com\/item\?id=([1-9]\d{0,11})$/.exec(
+    url
+  )?.[1]
+}
+
+// One public text submission only. Author records, discussion threads and
+// external story targets are not part of the reader's source set.
+export async function loadHNStory(
+  url: string,
+  signal?: AbortSignal
+): Promise<ReadingText | null> {
+  const id = hnStoryID(url)
+  if (!id) return null
+  const endpoint = "https://hacker-news.firebaseio.com/v0/item/" + id + ".json"
+  let sent = false
+  try {
+    const { body, headers } = await downloadReadingDocument(
+      endpoint,
+      "article",
+      deadline(6500, signal),
+      (next) => {
+        if (sent || next.href !== endpoint) return false
+        sent = true
+        return true
+      }
+    )
+    if (
+      !body ||
+      body.length > 128 * 1024 ||
+      !allowedHeaders(headers) ||
+      !/^application\/json(?:;|$)/i.test(headers["content-type"] ?? "")
+    )
+      return null
+    const item = JSON.parse(
+      new TextDecoder("utf-8", { fatal: true }).decode(body)
+    )
+    if (
+      item?.id !== Number(id) ||
+      item.type !== "story" ||
+      item.dead ||
+      item.deleted ||
+      (item.url != null && item.url !== "") ||
+      typeof item.text !== "string"
+    )
+      return null
+    const text = normalize(item.text, false)
+    return text ? classify(text, true) : null
+  } catch {
+    return null
+  }
+}
+
+// Public metadata only. Keep paper versions distinct, including in the
+// returned Atom identifiers. One fixed-origin batch per scheduled refresh.
+const paperPath =
+  /^https:\/\/arxiv\.org\/abs\/(\d{2}(?:0[1-9]|1[0-2])\.\d{4,5}(?:v[1-9]\d{0,3})?)$/
+
+export function paperID(value: string) {
+  return paperPath.exec(value)?.[1]
+}
+
+export async function loadPaperAbstracts(
+  wanted: ReadonlySet<string>,
+  signal?: AbortSignal
+) {
+  const results = new Map<string, ReadingText>()
+  const ids = new Map<string, string>()
+  for (const url of wanted) {
+    const id = paperID(url)
+    if (id) ids.set(id, url)
+    if (ids.size >= 40) break
+  }
+  if (!ids.size) return results
+  const request =
+    "https://export.arxiv.org/api/query?id_list=" +
+    [...ids.keys()].join(",") +
+    "&max_results=" +
+    ids.size
+  const { body, headers } = await downloadReadingDocument(
+    request,
+    "feed",
+    deadline(15_000, signal),
+    (next) => next.href === request
+  )
+  if (
+    !body ||
+    body.length > 512 * 1024 ||
+    !allowedHeaders(headers, true) ||
+    !/^(?:application\/(?:atom\+)?xml|text\/xml)(?:;|$)/i.test(
+      headers["content-type"] ?? ""
+    )
+  )
+    return results
+  parseFriendFeed(
+    new TextDecoder("utf-8", { fatal: true }).decode(body),
+    request,
+    (key, _article, abstract) => {
+      // Atom commonly uses http identifiers. These are compared, never fetched.
+      const id = paperID(key.replace(/^http:\/\//, "https://"))
+      if (!id || !abstract) return
+      const text = cleanReadingText(abstract.replace(/\s+/g, " "))
+      if (!text) return
+      for (const match of new Set([id, id.replace(/v\d+$/, "")])) {
+        const item = ids.get(match)
+        if (item) results.set(item, { kind: "summary", content: text })
+      }
+    }
+  )
+  return results
 }
 
 // The scheduler requests a small fixed set of public articles. Cache policy per
@@ -349,7 +468,8 @@ function robotsAllow(body: string, pathname: string) {
 // third-party tracking identifiers or retrieving signed/private pages.
 export async function loadReadingPage(
   url: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  pathRule?: RegExp
 ): Promise<ReadingText | null> {
   if (!isFriendWebUrl(url)) return null
   try {
@@ -364,6 +484,7 @@ export async function loadReadingPage(
       budget,
       (next) =>
         next.origin === start.origin &&
+        (!pathRule || pathRule.test(next.pathname)) &&
         !next.search &&
         robotsAllow(policy, next.pathname)
     )

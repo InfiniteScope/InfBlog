@@ -3,6 +3,7 @@ package content
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"image"
 	"image/png"
 	"net/http"
@@ -25,7 +26,7 @@ func TestImageVariantsSelectTierAndKeepOrigin(t *testing.T) {
 		c := mockClient(t, "", func(r *http.Request) (*http.Response, error) {
 			requests++
 			q := r.URL.Query()
-			if r.URL.Host != "blog.example" || r.URL.Path != "/api/terminal/image" || len(q) != 2 || q.Get("src") != path ||
+			if r.URL.Host != "blog.example" || r.URL.Path != "/api/terminal/image" || len(q) != 3 || q.Get("format") != "auto" || r.Header.Get("Accept") != "image/webp, image/png" || q.Get("src") != path ||
 				q.Get("size") != strconv.Itoa(tc[1]) || r.Method != "GET" || r.Header.Get("X-InfBlog-Reader") != "" {
 				t.Fatal("unexpected target", r.URL)
 			}
@@ -38,6 +39,72 @@ func TestImageVariantsSelectTierAndKeepOrigin(t *testing.T) {
 		if err != nil || !reduced || img.Bounds().Dx() != 24 || requests != 1 {
 			t.Fatalf("%v, resized=%t, requests=%d", err, reduced, requests)
 		}
+	}
+}
+
+func TestLosslessWebPVariantAndFallback(t *testing.T) {
+	// A 2x2 lossless WebP with red, green, blue and translucent white.
+	decode := func(s string) string {
+		t.Helper()
+		data, err := base64.StdEncoding.DecodeString(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	webp := decode("UklGRjAAAABXRUJQVlA4TCMAAAAvAUAAEB8gEEjeHzqN+RcQFPwfnYCg6LrlImYPwg0YIvofAgA=")
+	lossy := decode("UklGRloAAABXRUJQVlA4WAoAAAAQAAAAAQAAAQAAQUxQSAUAAAAA////gABWUDggLgAAAJABAJ0BKgIAAgABQCYlpAAC51m2AAD+9n//nA4hLfyr//tGPzy173V6Jh4AAAA=")
+	var pngData bytes.Buffer
+	if err := png.Encode(&pngData, image.NewGray(image.Rect(0, 0, 3, 1))); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, kind, body string
+		accept           bool
+	}{
+		{"lossless", "image/webp", webp, true},
+		{"lossy", "image/webp", lossy, false},
+		{"truncated", "image/webp", webp[:15], false},
+		{"webp-as-png", "image/png", webp, false},
+		{"png-as-webp", "image/webp", pngData.String(), false},
+		{"unknown", "image/gif", webp, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			requests := 0
+			c := mockClient(t, "", func(r *http.Request) (*http.Response, error) {
+				requests++
+				if requests == 1 {
+					if r.URL.Path != "/api/terminal/image" || r.URL.Query().Get("size") != "1280" ||
+						r.URL.Query().Get("format") != "auto" || r.Header.Get("Accept") != "image/webp, image/png" {
+						t.Fatal("missing image negotiation", r.URL)
+					}
+					res := response(200, tc.body)
+					res.Header.Set("Content-Type", tc.kind)
+					res.Header.Set("X-InfBlog-Resized", "1")
+					return res, nil
+				}
+				if tc.accept || requests != 2 || r.URL.Path != "/uploads/figure.png" || r.URL.RawQuery != "" || r.Header.Get("Accept") != "image/png" {
+					t.Fatal("unexpected original", r.URL)
+				}
+				res := response(200, pngData.String())
+				res.Header.Set("Content-Type", "image/png")
+				return res, nil
+			})
+			img, reduced, err := c.ImageVariant(t.Context(), "/uploads/figure.png", MaxDetailSide)
+			if err != nil || img == nil || reduced != tc.accept {
+				t.Fatal("unexpected variant", err, reduced)
+			}
+			if !tc.accept {
+				if requests != 2 || img.Bounds() != image.Rect(0, 0, 3, 1) {
+					t.Fatal("missing original")
+				}
+				return
+			}
+			want := []byte{255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 128, 128, 128, 128}
+			if requests != 1 || img.Bounds() != image.Rect(0, 0, 2, 2) || !bytes.Equal(img.(*image.RGBA).Pix, want) {
+				t.Fatalf("changed pixels: %v", img)
+			}
+		})
 	}
 }
 

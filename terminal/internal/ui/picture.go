@@ -130,6 +130,12 @@ func (m *model) loadVisibleImages() tea.Cmd {
 			if p.focus != reading || p.doc == nil || p.doc.offline || p.rendered != paperWidth(b.w) || p.rendering != 0 {
 				continue
 			}
+			if p.dockRows > 0 {
+				if n := p.dockIndex(b.h); n >= 0 {
+					add(p.doc.images[n].Path, m.targetSide(p.rendered, p.dockHeight(), false))
+				}
+				continue
+			}
 			for _, f := range p.figures {
 				if f.Row < p.scroll+textHeight(b.h) && f.Row+p.figureRows > p.scroll {
 					add(p.doc.images[f.Index].Path, m.targetSide(p.rendered, p.figureRows, false))
@@ -315,6 +321,9 @@ func (m *model) picture(p *pane) {
 			g.index, best = f.Index, d
 		}
 	}
+	if index := p.dockIndex(m.box().h); index >= 0 {
+		g.index = index
+	}
 	g.zoom, g.panX, g.panY = 1, 0, 0
 	m.showPicture = true
 }
@@ -393,7 +402,9 @@ func (m *model) drawPhoto(lines []string, out *[]tea.Image, path string, ox, oy,
 		return
 	}
 	p := m.photos.cache[path]
-	if p == nil || p.img == nil {
+	waitingForDetail := m.showPicture && p != nil && p.request != nil &&
+		(m.photos.support.Protocol == tea.ImageProtocolSixel || m.photos.support.Protocol == tea.ImageProtocolITerm2)
+	if p == nil || p.img == nil || waitingForDetail {
 		text := "正在读取插图…"
 		if p != nil && p.failed {
 			text = "插图不可用 · i 查看"
