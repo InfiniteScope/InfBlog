@@ -450,6 +450,8 @@
 }
 .meta {
   gap: 11px;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
   color: var(--green);
   font-size: 13px;
 }
@@ -645,6 +647,31 @@
 .paper h1 {
   font-size: clamp(23px, 2.4cqw, 36px);
   margin-bottom: 26px;
+}
+.paper [data-terminal-story] > div {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--edge);
+  color: var(--muted);
+  font: 13px/1.55 var(--mono);
+}
+.paper [data-terminal-story] strong {
+  flex: none;
+  color: #ebbb83;
+  font-weight: 500;
+}
+.paper [data-terminal-story="article"] strong {
+  color: var(--green);
+}
+.paper [data-terminal-story] p {
+  white-space: pre-wrap;
+  tab-size: 4;
+}
+.paper [role="alert"] button {
+  color: var(--blue);
+  text-decoration: underline;
 }
 .paper h2,
 .paper h3,

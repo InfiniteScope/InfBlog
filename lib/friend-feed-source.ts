@@ -124,11 +124,18 @@ const publicLookup: LookupFunction = (hostname, options, done) => {
   })
 }
 
-type DocumentKind = "feed" | "homepage" | "avatar"
+type DocumentKind = "feed" | "homepage" | "avatar" | "robots" | "article"
 
 async function readBody(response: IncomingMessage, kind: DocumentKind) {
   const discover = kind === "homepage"
-  const limit = kind === "avatar" ? 3 * 1024 * 1024 : MAX_FEED
+  const limit =
+    kind === "avatar"
+      ? 3 * 1024 * 1024
+      : kind === "article"
+        ? 768 * 1024
+        : kind === "robots"
+          ? 512 * 1024
+          : MAX_FEED
   const chunks: Buffer[] = []
   let size = 0
   for await (const chunk of response) {
@@ -144,11 +151,13 @@ async function download(
   start: string,
   source: Source,
   signal: AbortSignal,
-  kind: DocumentKind = "feed"
+  kind: DocumentKind = "feed",
+  allow?: (url: URL) => boolean
 ) {
   let url = start
   for (let hop = 0; hop <= 4; hop++) {
-    if (!isFriendWebUrl(url)) throw new Error("站点地址不可用")
+    if (!isFriendWebUrl(url) || (allow && !allow(new URL(url))))
+      throw new Error("站点地址不可用")
     const headers: Record<string, string> = {
       "User-Agent":
         "Mozilla/5.0 (compatible; InfBlog/1.0; +https://infinitescope.site/)",
@@ -156,9 +165,11 @@ async function download(
       Accept:
         kind === "avatar"
           ? "image/webp,image/png,image/jpeg,image/avif,image/gif"
-          : kind === "homepage"
-            ? "text/html,*/*;q=0.8"
-            : "application/atom+xml,application/rss+xml,application/xml,text/xml,*/*;q=0.8",
+          : kind === "robots"
+            ? "text/plain"
+            : kind === "homepage" || kind === "article"
+              ? "text/html,*/*;q=0.8"
+              : "application/atom+xml,application/rss+xml,application/xml,text/xml,*/*;q=0.8",
     }
     // 验证器只发给缓存对应的原始地址，不随跳转传给第三方。
     if (kind === "feed" && url === source.feedUrl) {
@@ -188,6 +199,8 @@ async function download(
       ) {
         return { url, headers: result, body: null }
       }
+      if (kind === "robots" && (status === 404 || status === 410))
+        return { url, headers: result, body: null }
       if (status !== 200) throw new Error(`站点返回 HTTP ${status}`)
       return { url, headers: result, body: await readBody(response, kind) }
     } finally {
@@ -195,6 +208,17 @@ async function download(
     }
   }
   throw new Error("站点跳转过多")
+}
+
+// Only used by the scheduled reader cache. Recheck its URL policy on every hop,
+// in addition to the shared address checks and pinned DNS lookup.
+export function downloadReadingDocument(
+  url: string,
+  kind: "feed" | "robots" | "article",
+  signal: AbortSignal,
+  allow: (next: URL) => boolean
+) {
+  return download(url, { url }, signal, kind, allow)
 }
 
 export async function loadFriendHomepage(
@@ -266,7 +290,15 @@ function titleText(value: string, html: boolean) {
   return Array.from(text.replace(/\s+/g, " ").trim()).slice(0, 300).join("")
 }
 
-export function parseFriendFeed(xml: string, base: string): FriendFeedItem[] {
+export function parseFriendFeed(
+  xml: string,
+  base: string,
+  onBody?: (url: string, article: string, summary: string) => void
+): FriendFeedItem[] {
+  // Only keep the current entry's text during the dedicated reader sync.
+  const bodyLimit = 128 * 1024
+  let bodyStart = 0
+  let nestedMarkup = false
   const parser = new SaxesParser()
   const items: FriendFeedItem[] = []
   const seen = new Set<string>()
@@ -301,7 +333,23 @@ export function parseFriendFeed(xml: string, base: string): FriendFeedItem[] {
       entryDepth = path.length
       fields = {}
     } else if (entryDepth && path.length === entryDepth + 1) {
-      if (tag === "link" && attrs.href) {
+      if (
+        onBody &&
+        ["content:encoded", "content", "description", "summary"].includes(
+          tag
+        ) &&
+        !attrs.src &&
+        (!attrs.type ||
+          /^(?:(?:text\/)?(?:html|plain)|text|xhtml|application\/xhtml\+xml)$/i.test(
+            attrs.type
+          ))
+      ) {
+        field =
+          tag === "content:encoded" || tag === "content" ? "article" : "summary"
+        fields[field] = ""
+        bodyStart = parser.position
+        nestedMarkup = false
+      } else if (tag === "link" && attrs.href) {
         if (!attrs.rel || attrs.rel === "alternate")
           fields.url ||= resolveUrl(attrs.href, current) ?? ""
       } else if (
@@ -321,17 +369,30 @@ export function parseFriendFeed(xml: string, base: string): FriendFeedItem[] {
         field = tag
         fields[field] = ""
       }
-    }
+    } else if (bodyStart) nestedMarkup = true
   })
   function collect(text: string) {
-    if (field && fields[field].length < 4096)
-      fields[field] += text.slice(0, 4096 - fields[field].length)
+    const limit = bodyStart ? bodyLimit : 4096
+    if (field && !nestedMarkup && fields[field].length < limit)
+      fields[field] += text.slice(0, limit - fields[field].length)
   }
   parser.on("text", collect)
   parser.on("cdata", collect)
   parser.on("closetag", () => {
     if (entryDepth && path.length === entryDepth + 1 && field) {
+      // Atom type=xhtml embeds child nodes. Keep their markup so the reader
+      // can remove scripts and hidden elements as it does with CDATA HTML.
+      if (nestedMarkup) {
+        const end = xml.lastIndexOf("</", parser.position - 1)
+        fields[field] = xml.slice(
+          bodyStart,
+          Math.min(end, bodyStart + bodyLimit)
+        )
+      }
+      if (bodyStart && fields[field].length >= bodyLimit) fields[field] += "…"
       fields[field] = fields[field].trim()
+      bodyStart = 0
+      nestedMarkup = false
       if (field === "link")
         fields.url ||= resolveUrl(fields.link, bases[bases.length - 1]) ?? ""
       field = ""
@@ -342,6 +403,7 @@ export function parseFriendFeed(xml: string, base: string): FriendFeedItem[] {
       const url = fields.url || (id && isFriendWebUrl(id) ? id : null)
       const title = titleText(fields.title ?? "", htmlTitle)
       if (url && title && !seen.has(url) && !seen.has(id)) {
+        onBody?.(url, fields.article || "", fields.summary || "")
         seen.add(url)
         if (id) seen.add(id)
         const key = createHash("sha256")

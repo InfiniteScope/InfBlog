@@ -159,6 +159,9 @@ func (m *model) prompt() string {
 	if m.width < 54 {
 		switch p.focus {
 		case reading:
+			if content.IsBulletin(p.folder) {
+				return m.fg(muted, " u 原文  Esc 返回")
+			}
 			return m.fg(muted, " i 插图  u 地址  Esc 返回")
 		case link:
 			return m.fg(muted, " 复制地址  Esc 返回")
@@ -171,6 +174,9 @@ func (m *model) prompt() string {
 	msg := ": 输入命令   / 筛选   v 分屏"
 	if p.focus == reading {
 		msg = "/ 搜索   i 插图   u 原文   ? 帮助"
+		if content.IsBulletin(p.folder) {
+			msg = "/ 搜索   u 原文   Esc 返回"
+		}
 	}
 	if p.focus == link {
 		msg = "选择地址复制   Esc 返回"

@@ -12,7 +12,10 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"regexp"
+	"strconv"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -83,71 +86,110 @@ func (c *Client) Image(ctx context.Context, raw string) (image.Image, error) {
 	return c.ImageAt(ctx, raw, thumbnailSide)
 }
 
-// ImageAt keeps the same input limits at every zoom level. Only the output
-// resolution varies. Never pass the original file or its metadata to a TTY.
+var presetPath = regexp.MustCompile(`^/uploads/[A-Za-z0-9][A-Za-z0-9._-]*\.(?i:png|jpe?g|webp)$`)
+
 func (c *Client) ImageAt(ctx context.Context, raw string, longest int) (image.Image, error) {
+	img, _, err := c.ImageVariant(ctx, raw, longest)
+	return img, err
+}
+
+// ImageVariant returns decoded pixels and whether the server reduced a larger
+// source. A reduced server preview must remain eligible for a zoom upgrade.
+func (c *Client) ImageVariant(ctx context.Context, raw string, longest int) (image.Image, bool, error) {
 	longest = min(MaxDetailSide, max(1, longest))
 	p, format := imagePath(raw)
 	if p == "" {
-		return nil, errors.New("仅支持站内 PNG、JPEG、WebP 静态插图")
+		return nil, false, errors.New("仅支持站内 PNG、JPEG、WebP 静态插图")
 	}
-	target := *c.base
-	target.Path, target.RawPath = p, ""
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
-	if err != nil {
-		return nil, errors.New("插图地址无效")
-	}
-	req.Header.Set("Accept", "image/"+format)
 	select {
 	case imageSlots <- struct{}{}:
 		defer func() { <-imageSlots }()
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return nil, false, ctx.Err()
+	}
+	if presetPath.MatchString(p) {
+		size := PreviewSide
+		if longest > ArticleSide {
+			size = MaxDetailSide
+		} else if longest > PreviewSide {
+			size = ArticleSide
+		}
+		preview := c.base.JoinPath("api", "terminal", "image")
+		preview.RawQuery = url.Values{"src": {p}, "size": {strconv.Itoa(size)}}.Encode()
+		// Bound the additional wait on older servers or a cold image cache.
+		probe, cancel := context.WithTimeout(ctx, 3*time.Second)
+		img, reduced, err := c.fetchImage(probe, preview, format, longest, true)
+		cancel()
+		if ctx.Err() != nil {
+			return nil, false, ctx.Err()
+		}
+		if err == nil {
+			return img, reduced, nil
+		}
+	}
+	target := *c.base
+	target.Path, target.RawPath = p, ""
+	return c.fetchImage(ctx, &target, format, longest, false)
+}
+
+// Apply the same byte, pixel and origin checks to both routes. Neither
+// request can follow redirects or receive a reader credential.
+func (c *Client) fetchImage(ctx context.Context, target *url.URL, format string, longest int, preset bool) (image.Image, bool, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
+	if err != nil {
+		return nil, false, errors.New("插图地址无效")
+	}
+	req.Header.Set("Accept", "image/"+format)
+	if preset && format != "png" {
+		req.Header.Set("Accept", "image/png, image/"+format)
 	}
 	response, err := c.http.Do(req)
 	if err != nil {
-		return nil, errors.New("暂时连不上博客")
+		return nil, false, errors.New("暂时连不上博客")
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return nil, errors.New("插图暂时不可用")
+		return nil, false, errors.New("插图暂时不可用")
 	}
 	if response.ContentLength > maxResponse {
-		return nil, errors.New("插图超过 2 MiB 上限")
+		return nil, false, errors.New("插图超过 2 MiB 上限")
 	}
 	kind, _, err := mime.ParseMediaType(response.Header.Get("Content-Type"))
+	if preset && kind == "image/png" {
+		format = "png"
+	}
 	if err != nil || kind != "image/"+format {
-		return nil, errors.New("插图格式不匹配")
+		return nil, false, errors.New("插图格式不匹配")
 	}
 	data, err := readLimited(response.Body)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	cfg, actual, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil || actual != format {
-		return nil, errors.New("插图无法识别")
+		return nil, false, errors.New("插图无法识别")
 	}
 	w, h := cfg.Width, cfg.Height
 	if w < 1 || h < 1 || max(w, h) > maxImageSide || w*h > maxImagePixels {
-		return nil, errors.New("插图尺寸过大")
+		return nil, false, errors.New("插图尺寸过大")
 	}
 	select {
 	case decodeSlot <- struct{}{}:
 		defer func() { <-decodeSlot }()
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return nil, false, ctx.Err()
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	src, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
-		return nil, errors.New("插图解码失败")
+		return nil, false, errors.New("插图解码失败")
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return FitImage(src, longest), nil
+	return FitImage(src, longest), preset && response.Header.Get("X-InfBlog-Resized") == "1", nil
 }
 
 // ImageBudget is also used by the reader to reserve space before decoding.

@@ -5,7 +5,7 @@ import remarkMath from "remark-math"
 import { FormulaScope } from "./formula-scope"
 import { trackTerminalRead } from "@/lib/terminal-view-client"
 import { ImageGallery, OpenImage } from "./image-gallery"
-import type { Entry, Folder } from "./model"
+import { fetchBody, type Entry, type Folder } from "./model"
 
 const WithinLink = createContext(false)
 
@@ -20,6 +20,7 @@ export function ReaderImage({
 }) {
   const linked = useContext(WithinLink)
   const open = useContext(OpenImage)
+  const [miss, setMiss] = useState("")
   if (!src) return alt || null
   let url: URL
   const base = new URL(page)
@@ -36,13 +37,35 @@ export function ReaderImage({
   )
     return alt || null
   if (url.origin === base.origin) {
+    const preview =
+      !url.search &&
+      !url.hash &&
+      miss !== url.href &&
+      /^\/uploads\/[A-Za-z0-9][A-Za-z0-9._-]*\.(?:png|jpe?g|webp)$/i.test(
+        url.pathname
+      )
+    const size = (width: number) =>
+      "/api/terminal/image?src=" +
+      encodeURIComponent(url.pathname) +
+      "&size=" +
+      width
     const image = (
       <img
         loading="lazy"
         decoding="async"
         referrerPolicy="no-referrer"
         alt={alt ?? ""}
-        src={url.href}
+        data-original={preview ? url.href : undefined}
+        srcSet={
+          preview
+            ? [512, 1024, 1280].map((w) => size(w) + " " + w + "w").join(", ")
+            : undefined
+        }
+        sizes={
+          preview ? "(max-width: 872px) calc(100vw - 48px), 824px" : undefined
+        }
+        src={preview ? size(1024) : url.href}
+        onError={preview ? () => setMiss(url.href) : undefined}
       />
     )
     // Markdown 中图片可能本身就是链接，保留这种链接的原始操作。
@@ -73,17 +96,9 @@ function Reader({ folder, entry }: { folder: Folder; entry: Entry }) {
   const [attempt, setAttempt] = useState(0)
   useEffect(() => {
     const controller = new AbortController()
-    fetch("/api/terminal/" + folder + "?slug=" + encodeURIComponent(entry.id), {
-      credentials: "omit",
-      signal: controller.signal,
-    })
-      .then((r) => {
-        if (!r.ok) throw Error()
-        return r.json()
-      })
+    fetchBody(folder, entry.id, controller.signal)
       .then(({ content }) => {
         if (controller.signal.aborted) return
-        if (typeof content !== "string") throw Error()
         setBody(content)
         try {
           if (content.trim() && content !== "请在原页面查看此内容。")

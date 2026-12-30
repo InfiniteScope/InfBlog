@@ -2,15 +2,89 @@ package content
 
 import (
 	"bytes"
+	"context"
 	"image"
 	"image/png"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
 	"golang.org/x/image/draw"
 )
+
+func TestImageVariantsSelectTierAndKeepOrigin(t *testing.T) {
+	var b bytes.Buffer
+	if err := png.Encode(&b, image.NewRGBA(image.Rect(0, 0, 24, 12))); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range [][2]int{{64, 512}, {512, 512}, {640, 1024}, {1024, 1024}, {1200, 1280}, {5000, 1280}} {
+		path := "/uploads/a-1_b.JPG"
+		requests := 0
+		c := mockClient(t, "", func(r *http.Request) (*http.Response, error) {
+			requests++
+			q := r.URL.Query()
+			if r.URL.Host != "blog.example" || r.URL.Path != "/api/terminal/image" || len(q) != 2 || q.Get("src") != path ||
+				q.Get("size") != strconv.Itoa(tc[1]) || r.Method != "GET" || r.Header.Get("X-InfBlog-Reader") != "" {
+				t.Fatal("unexpected target", r.URL)
+			}
+			res := response(200, b.String())
+			res.Header.Set("Content-Type", "image/png")
+			res.Header.Set("X-InfBlog-Resized", "1")
+			return res, nil
+		})
+		img, reduced, err := c.ImageVariant(t.Context(), path, tc[0])
+		if err != nil || !reduced || img.Bounds().Dx() != 24 || requests != 1 {
+			t.Fatalf("%v, resized=%t, requests=%d", err, reduced, requests)
+		}
+	}
+}
+
+func TestImageVariantFallbackAndCancellation(t *testing.T) {
+	var b bytes.Buffer
+	if err := png.Encode(&b, image.NewGray(image.Rect(0, 0, 16, 16))); err != nil {
+		t.Fatal(err)
+	}
+	for _, status := range []int{404, 503, 302, 200, 0} {
+		ctx, cancel := context.WithCancel(t.Context())
+		requests := 0
+		c := mockClient(t, "", func(r *http.Request) (*http.Response, error) {
+			requests++
+			if r.URL.Host != "blog.example" {
+				t.Fatal("escaped origin")
+			}
+			if requests == 1 {
+				if r.URL.Path != "/api/terminal/image" {
+					t.Fatal("missed preview")
+				}
+				if status == 0 {
+					cancel()
+					return nil, context.Canceled
+				}
+				res := response(status, "malformed")
+				res.Header.Set("Content-Type", "image/png")
+				res.Header.Set("Location", "https://other.example/x.png")
+				return res, nil
+			}
+			if r.URL.Path != "/uploads/a.png" || r.URL.RawQuery != "" || requests != 2 {
+				t.Fatal("unexpected original", r.URL)
+			}
+			res := response(200, b.String())
+			res.Header.Set("Content-Type", "image/png")
+			return res, nil
+		})
+		img, reduced, err := c.ImageVariant(ctx, "/uploads/a.png", 512)
+		cancel()
+		if status == 0 {
+			if err != context.Canceled || requests != 1 {
+				t.Fatal("retried after cancellation")
+			}
+		} else if err != nil || reduced || img == nil || requests != 2 {
+			t.Fatal("invalid fallback", status, err)
+		}
+	}
+}
 
 // Uniformly spaced one-pixel rules are a worst case for a diagram thumbnail.
 // A coverage-preserving reduction retains all the rules, independently of

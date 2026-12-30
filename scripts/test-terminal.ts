@@ -127,12 +127,13 @@ test("目录不含全文，阅读时按目录与条目标识取正文", async ()
       const row = list[0]
       assert.equal(visible(list, row.title)[0].id, row.id)
       const res = await fetch(url + "?slug=" + encodeURIComponent(row.id))
-      if (folder === "friends" || folder === "feed")
+      if (folder === "friends")
         assert.equal(res.status, 404)
       else {
         assert.equal(res.status, 200)
         assert.equal(res.headers.get("cache-control"), "no-store")
         assert.equal(typeof (await res.json()).content, "string")
+        if (folder === "feed") continue
         const personal = await fetch(
           url + "?slug=" + encodeURIComponent(row.id),
           {

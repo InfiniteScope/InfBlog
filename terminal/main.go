@@ -158,6 +158,14 @@ func textView(ctx context.Context, w io.Writer, c *content.Client, loc location)
 					reads.Record(ctx, loc.folder, loc.slug)
 					defer reads.Wait() // Give this short-lived command a bounded chance to deliver.
 				}
+			} else if content.IsBulletin(loc.folder) {
+				item, err := c.Bulletin(ctx, loc.folder, e)
+				if err != nil {
+					return err
+				}
+				if _, err := fmt.Fprintf(w, "[%s] %s  %s\n\n%s\n", item.Label, e.Detail, e.Date, item.Text); err != nil {
+					return err
+				}
 			} else {
 				fmt.Fprintln(w, e.Summary)
 			}

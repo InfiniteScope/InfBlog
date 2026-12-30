@@ -85,13 +85,20 @@ func (m *model) paper(b box) []string {
 		if len(m.tab().panes) > 1 && p == m.active() {
 			prefix = m.fg(mint, "› ")
 		}
+		if d.bulletinLabel != "" && top != 3 {
+			prefix += m.fg(gold, d.bulletinLabel+" · ")
+		}
 		lines[0] = margin + fit(prefix+m.fg(lilac, row.Title), width)
 		if top == 3 {
 			note := "Esc 返回"
 			if p.rendering != 0 {
 				note = "重排中…"
 			}
-			lines[1] = margin + pair(m.details(row), m.fg(muted, note), width)
+			meta := m.details(row)
+			if d.bulletinLabel != "" {
+				meta = m.fg(gold, d.bulletinLabel) + "  " + m.fg(blue, row.Detail) + "  " + m.fg(muted, row.Date)
+			}
+			lines[1] = margin + pair(meta, m.fg(muted, note), width)
 		}
 		if state != "" {
 			lines[top] = margin + m.fg(muted, state)
@@ -161,7 +168,9 @@ func (m *model) previewLines(p *pane, w, h int, expanded bool) []string {
 	}
 	if p.focus != link {
 		action := "↵ 阅读全文"
-		if !readable(p.folder) {
+		if content.IsBulletin(p.folder) {
+			action = "↵ 站内阅读"
+		} else if !readable(p.folder) {
 			action = "↵ 查看原文地址"
 		}
 		if !expanded && len(rows)+2 > h && h > 4 {

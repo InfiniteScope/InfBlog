@@ -381,6 +381,16 @@ export function Terminal({
         return
       }
       if (pane.focus === "reader" || pane.focus === "preview") {
+        if (k === "u" && pane.focus === "reader") {
+          take()
+          if (!e.repeat)
+            document
+              .querySelector<HTMLAnchorElement>(
+                '[data-pane="' + pane.id + '"] a[data-original-link]'
+              )
+              ?.click()
+          return
+        }
         if (k === "h" || k === "arrowleft" || k === "q") {
           take()
           update({ focus: "files" })
@@ -466,7 +476,7 @@ export function Terminal({
   })
   const shortcuts = [
     ["上下选取 · 左右切换区域", "↑ ↓ ← →  /  h j k l"],
-    ["打开文章 · 返回", "Enter  /  Esc"],
+    ["站内阅读 · 原文 · 返回", "Enter  /  U  /  Esc"],
     ["筛选当前目录 · 命令行", "/  ·  :"],
     ["命令补全 · 历史记录", "Tab  ·  ↑ ↓"],
     ["左右分屏", splitKey],

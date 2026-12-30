@@ -21,6 +21,7 @@ import {
   type Folder,
   sections,
   folders,
+  isStory,
   visible,
 } from "./model"
 import { Orbit } from "./orbit"
@@ -29,6 +30,10 @@ import s from "./terminal.module.css"
 const Reader = dynamic(() => import("./reader"), {
   ssr: false,
   loading: () => <p role="status">正在打开阅读器…</p>,
+})
+const Story = dynamic(() => import("./story"), {
+  ssr: false,
+  loading: () => <p role="status">正在读取正文…</p>,
 })
 const icons = {
   posts: NotebookPen,
@@ -46,8 +51,7 @@ const colors = {
   feed: "#f69a9a",
   friends: "#96d6a0",
 }
-export const readable = (folder: Folder) =>
-  folder === "posts" || folder === "docs" || folder === "updates"
+export const readable = (folder: Folder) => folder !== "friends"
 const count = (n: number) => String(n).padStart(2, "0")
 
 function Meta({ entry }: { entry: Entry }) {
@@ -127,17 +131,31 @@ export function PaneView({
               返回列表
             </button>
             <span>~/{folder}</span>
-            <a href={row.url} target="_blank" rel="noopener noreferrer">
-              原页面
+            <a
+              href={row.url}
+              data-original-link=""
+              title="在新标签页打开原文 (U)"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {isStory(folder) ? "原文" : "原页面"}
               <ArrowUpRight />
             </a>
           </div>
-          <div ref={reader} className={s.paper} tabIndex={0} data-scroll>
+          <div
+            key={folder + row.id}
+            ref={reader}
+            className={s.paper}
+            tabIndex={0}
+            data-scroll
+          >
             <article>
               <Meta entry={row} />
               <h1>{row.title}</h1>
-              {isText ? (
-                <Reader key={folder + row.id} folder={folder} entry={row} />
+              {isStory(folder) ? (
+                <Story folder={folder} entry={row} />
+              ) : isText ? (
+                <Reader folder={folder} entry={row} />
               ) : (
                 <>
                   <p>{row.summary}</p>
@@ -234,7 +252,7 @@ export function PaneView({
               <span>预览</span>
               {row && (
                 <span className={s.kind}>
-                  {isText ? (
+                  {isText && !isStory(folder) ? (
                     <>
                       <FileText /> Markdown
                     </>
@@ -270,7 +288,7 @@ export function PaneView({
                     )}
                     {isText ? (
                       <button className={s.launch} onClick={() => open(index)}>
-                        阅读全文 <kbd>↵</kbd>
+                        {isStory(folder) ? "站内阅读" : "阅读全文"} <kbd>↵</kbd>
                       </button>
                     ) : (
                       <a

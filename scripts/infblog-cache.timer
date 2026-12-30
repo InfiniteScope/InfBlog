@@ -1,0 +1,12 @@
+[Unit]
+Description=Refresh InfBlog public reader cache
+
+[Timer]
+OnBootSec=3min
+OnUnitInactiveSec=15min
+RandomizedDelaySec=30s
+AccuracySec=10s
+Unit=infblog-cache.service
+
+[Install]
+WantedBy=timers.target

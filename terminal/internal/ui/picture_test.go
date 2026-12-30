@@ -21,20 +21,33 @@ type illustratedSite struct {
 	failing  bool
 }
 
+func TestReducedPreviewRemainsUpgradeable(t *testing.T) {
+	for _, reduced := range []bool{true, false} {
+		ctx, cancel := context.WithCancel(t.Context())
+		request := &pictureRequest{path: "/uploads/a.png", side: content.PreviewSide, cancel: cancel}
+		p := &picture{request: request}
+		g := gallery{cache: map[string]*picture{request.path: p}, pending: 1}
+		g.finish(pictureResult{request: request, img: image.NewRGBA(image.Rect(0, 0, 320, 192)), resized: reduced})
+		if ctx.Err() == nil || (p.side == content.MaxDetailSide) == reduced {
+			t.Fatalf("wrong detail eligibility: %t %d", reduced, p.side)
+		}
+	}
+}
+
 func (s *illustratedSite) Body(context.Context, string, string) (string, bool, error) {
 	return s.article, false, nil
 }
 
-func (s *illustratedSite) ImageAt(ctx context.Context, path string, size int) (image.Image, error) {
+func (s *illustratedSite) ImageVariant(ctx context.Context, path string, size int) (image.Image, bool, error) {
 	if ctx.Err() != nil {
-		return nil, ctx.Err()
+		return nil, false, ctx.Err()
 	}
 	s.requests = append(s.requests, path)
 	s.sizes = append(s.sizes, size)
 	if s.failing {
-		return nil, errors.New("unavailable")
+		return nil, false, errors.New("unavailable")
 	}
-	return content.FitImage(image.NewGray(image.Rect(0, 0, size, size/2)), size), nil
+	return content.FitImage(image.NewGray(image.Rect(0, 0, size, size/2)), size), true, nil
 }
 
 func illustrated(t *testing.T, md string, color bool) (*model, *illustratedSite) {

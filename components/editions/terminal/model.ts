@@ -9,6 +9,9 @@ export const folders = {
 
 export type Folder = keyof typeof folders
 export const sections = Object.keys(folders) as Folder[]
+export function isStory(folder: Folder): folder is "feed" | "tech" {
+  return folder === "feed" || folder === "tech"
+}
 export function isFolder(value: string): value is Folder {
   return Object.hasOwn(folders, value)
 }
@@ -21,6 +24,29 @@ export interface Entry {
   summary: string
   tags: string[]
   detail: string
+}
+
+// 目录和正文分开加载，只把当前条目的 ID 交给本站，不跟随重定向。
+export async function fetchBody(
+  folder: Folder,
+  id: string,
+  signal: AbortSignal
+) {
+  const response = await fetch(
+    "/api/terminal/" + folder + "?slug=" + encodeURIComponent(id),
+    {
+      signal,
+      credentials: "omit",
+      referrerPolicy: "no-referrer",
+      redirect: "error",
+      cache: "no-store",
+    }
+  )
+  if (!response.ok) throw Error()
+  const { content, kind }: { content: unknown; kind?: unknown } =
+    await response.json()
+  if (typeof content !== "string") throw Error()
+  return { content, kind }
 }
 
 export type Catalog = Partial<Record<Folder, Entry[]>>

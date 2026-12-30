@@ -110,7 +110,7 @@ func hasBody(s string) bool {
 }
 
 func IsFolder(s string) bool {
-	return hasBody(s) || s == "feed" || s == "tech" || s == "friends"
+	return hasBody(s) || IsBulletin(s) || s == "friends"
 }
 
 func validID(id string) bool {

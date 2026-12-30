@@ -42,7 +42,11 @@ export function ImageGallery({ children }: { children: ReactNode }) {
     if (index < 0) return
     const { scrollTop, scrollLeft } = paper
     select({
-      photos: images.map(({ src, alt }) => ({ src, alt })),
+      // 只有主动放大时才取该张原图，保留 1:1 查看细节的能力。
+      photos: images.map(({ src, alt, dataset }) => ({
+        src: dataset.original || src,
+        alt,
+      })),
       index,
       restore() {
         select(null)

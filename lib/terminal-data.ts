@@ -1,6 +1,7 @@
 import { getAllDocs } from "./docs"
 import { getAllPosts } from "./mdx"
 import { getUpdates } from "./updates"
+import { digest, plain } from "./reader-cache"
 import { getLatestDigest } from "./digest"
 import { prisma } from "./prisma"
 import { formatDate, formatDateTimeStrict } from "./format-date"
@@ -9,7 +10,13 @@ import type { Entry, Folder } from "@/components/editions/terminal/model"
 
 function safeLink(s: string) {
   try {
-    return ["http:", "https:"].includes(new URL(s).protocol)
+    const u = new URL(s)
+    return (
+      ["http:", "https:"].includes(u.protocol) &&
+      !u.username &&
+      !u.password &&
+      !/[\x00-\x1f\x7f-\x9f\\]/.test(s)
+    )
   } catch {
     return false
   }
@@ -50,14 +57,14 @@ export async function terminalIndex(folder: Folder): Promise<Entry[] | null> {
     if (!d) return null
     return d.items
       .filter((p) => safeLink(p.url))
-      .map((p, i) => ({
-        id: d.date + d.period + i,
-        title: p.title,
+      .map((p) => ({
+        id: d.date + d.period + "-" + digest(p.url).slice(0, 16),
+        title: plain(p.title),
         url: p.url,
         date: p.publishedAt ? formatDateTimeStrict(p.publishedAt) : d.date,
-        summary: terminalMarkdown(p.summary || ""),
+        summary: plain(p.summary || "").slice(0, 600),
         tags: p.tags ?? [],
-        detail: p.source,
+        detail: plain(p.source),
       }))
   }
   if (folder === "friends") {
@@ -103,12 +110,12 @@ export async function terminalIndex(folder: Folder): Promise<Entry[] | null> {
     .filter((p) => safeLink(p.url))
     .map((p) => ({
       id: String(p.id),
-      title: p.title,
+      title: plain(p.title),
       url: p.url,
       date: p.publishedAt ? formatDate(p.publishedAt) : "",
       summary: "",
       tags: [],
-      detail: p.friend.name,
+      detail: plain(p.friend.name),
     }))
 }
 

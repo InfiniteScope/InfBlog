@@ -1,0 +1,36 @@
+[Unit]
+Description=Prepare public InfBlog reader pictures and syndicated articles
+After=network-online.target infblog.service
+ConditionPathIsDirectory=/var/www/InfBlog/.next/cache
+
+[Service]
+Type=oneshot
+User=infblog
+Group=infblog
+WorkingDirectory=/var/www/InfBlog
+Environment=NODE_ENV=production TSX_DISABLE_CACHE=1 MALLOC_ARENA_MAX=2 VIPS_CONCURRENCY=1
+Environment=DATABASE_URL=file:/var/www/InfBlog/data/blog.db
+ExecStart=/usr/bin/node --max-old-space-size=136 --import tsx scripts/prepare-reader.ts --images-only
+ExecStart=/usr/bin/node --max-old-space-size=136 --import tsx scripts/prepare-reader.ts --reading-only
+MemoryHigh=210M
+MemoryMax=295M
+MemorySwapMax=96M
+CPUQuota=70%
+Nice=12
+IOWeight=20
+TasksMax=48
+TimeoutStartSec=420
+UMask=0077
+ProtectSystem=strict
+ReadWritePaths=/var/www/InfBlog/.next/cache
+InaccessiblePaths=-/var/www/InfBlog/.env -/etc/infblog-reader /opt
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ProtectKernelModules=yes

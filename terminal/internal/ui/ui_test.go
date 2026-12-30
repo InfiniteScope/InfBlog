@@ -2,10 +2,14 @@ package ui
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"image"
 	"image/color"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"unicode/utf8"
 
@@ -14,6 +18,75 @@ import (
 
 	"infblog/terminal/internal/content"
 )
+
+func TestBulletinReadingSourceAndResume(t *testing.T) {
+	for _, folder := range []string{"feed", "tech"} {
+		t.Run(folder, func(t *testing.T) {
+			var bodies atomic.Int32
+			const sourceURL = "https://original.example/one"
+			api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != "GET" || r.URL.Path != "/api/terminal/"+folder {
+					t.Errorf("unexpected image or telemetry %s %s", r.Method, r.URL)
+					http.NotFound(w, r)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				if r.URL.Query().Get("slug") == "" {
+					json.NewEncoder(w).Encode([]content.Entry{{ID: "slug", URL: sourceURL, Title: "标题", Detail: "测试站点"}})
+					return
+				}
+				bodies.Add(1)
+				first := "\x1b[31m普通文字\x1b[0m\n\n![图](/uploads/a.png)\n$x^2$\n\n"
+				json.NewEncoder(w).Encode(map[string]string{"kind": "article", "content": first + strings.Repeat("换行段落\n\n", 40) + "搜索目标"})
+			}))
+			defer api.Close()
+			client, err := content.New(api.URL, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			m := NewAt(t.Context(), client, folder, "slug", "", false, .5).(*model)
+			run(m, m.Init())
+			if p := m.active(); p.focus != reading || p.scroll == 0 || len(p.figures) != 0 || len(p.doc.images) != 0 || p.doc.reported {
+				t.Fatalf("wrong initial reader status: %+v", p)
+			}
+			typeText(m, "g")
+			v := m.View().Content
+			for _, s := range []string{"测试站点", "正文", "普通文字", "![图](/uploads/a.png)", "$x^2$"} {
+				if !strings.Contains(v, s) {
+					t.Fatalf("missing %s in %s", s, v)
+				}
+			}
+			if strings.Contains(v, sourceURL) || strings.Contains(v, "\x1b") {
+				t.Fatal("unsafe control or automatic external link")
+			}
+			typeText(m, "/搜索目标")
+			press(m, tea.KeyEnter)
+			if m.active().scroll == 0 {
+				t.Fatal("missing search")
+			}
+			typeText(m, "u")
+			if !strings.Contains(m.View().Content, sourceURL) {
+				t.Fatal("explicit link missing")
+			}
+			press(m, tea.KeyEsc)
+			if m.active().focus != reading || m.active().scroll == 0 {
+				t.Fatal("lost position")
+			}
+			press(m, tea.KeyEsc)
+			if m.active().focus != files || m.active().doc != nil || bodies.Load() != 1 {
+				t.Fatal("wrong close behaviour")
+			}
+			press(m, tea.KeyEnter)
+			if bodies.Load() != 2 || m.active().focus != reading {
+				t.Fatal("did not revalidate on open")
+			}
+			for _, width := range []int{80, 40, 20} {
+				send(m, tea.WindowSizeMsg{Width: width, Height: 15})
+				screenFits(t, m)
+			}
+		})
+	}
+}
 
 type fakeSite struct {
 	listCalls, bodyCalls, pictures int
@@ -42,11 +115,15 @@ func (s *fakeSite) Body(ctx context.Context, id, slug string) (string, bool, err
 	}
 	return "## " + slug + "\n\n" + strings.Repeat("正文段落\n\n", 40) + "文内匹配\n\n![图](/images/preview.jpg)", s.offline, nil
 }
-func (s *fakeSite) ImageAt(ctx context.Context, path string, longest int) (image.Image, error) {
+func (s *fakeSite) Bulletin(ctx context.Context, id string, entry content.Entry) (content.Bulletin, error) {
+	s.bodyCalls++
+	return content.Bulletin{Label: "摘要", Text: "只读动态"}, nil
+}
+func (s *fakeSite) ImageVariant(ctx context.Context, path string, longest int) (image.Image, bool, error) {
 	s.pictures++
 	img := image.NewRGBA(image.Rect(0, 0, 4, 4))
 	img.Set(0, 0, color.White)
-	return img, nil
+	return img, false, nil
 }
 
 func run(m *model, cmd tea.Cmd) {

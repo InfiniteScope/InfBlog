@@ -50,6 +50,7 @@ type pictureRequest struct {
 type pictureResult struct {
 	request *pictureRequest
 	img     image.Image
+	resized bool
 }
 
 func inlineRows(width, height int) int {
@@ -73,7 +74,7 @@ func (g *gallery) finish(v pictureResult) {
 		p.reduced = false
 		p.mono = nil
 		b := v.img.Bounds()
-		if max(b.Dx(), b.Dy()) < r.side && b.Dx()*b.Dy() < content.ImageBudget(r.side)-2*r.side {
+		if !v.resized && max(b.Dx(), b.Dy()) < r.side && b.Dx()*b.Dy() < content.ImageBudget(r.side)-2*r.side {
 			// The original is already smaller. A larger request won't help.
 			p.side = content.MaxDetailSide
 		}
@@ -82,9 +83,8 @@ func (g *gallery) finish(v pictureResult) {
 
 func (m *model) targetSide(width, height int, detail bool) int {
 	caps := m.photos.support
-	// ImageAt downloads the same original at every resolution. A single
-	// preview covers every character-cell zoom; graphics need at most one
-	// upgrade. The drawing box and visible crop still follow the window.
+	// A single server preview covers every character-cell zoom. Graphics
+	// terminals can request a denser article or detail variant.
 	if !m.color || caps.Protocol == tea.ImageProtocolHalfBlocks {
 		return inlineSide
 	}
@@ -171,11 +171,11 @@ func (m *model) loadVisibleImages() tea.Cmd {
 		g.pending++
 		client := m.client
 		cmds = append(cmds, func() tea.Msg {
-			img, err := client.ImageAt(ctx, request.path, request.side)
+			img, resized, err := client.ImageVariant(ctx, request.path, request.side)
 			if err != nil {
 				img = nil
 			}
-			return pictureResult{request, img}
+			return pictureResult{request, img, resized}
 		})
 		if g.pending >= 2 {
 			break

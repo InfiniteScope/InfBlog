@@ -52,7 +52,7 @@ func folderName(s string) string {
 	return ""
 }
 
-func readable(id string) bool { return id == "posts" || id == "docs" || id == "updates" }
+func readable(id string) bool { return content.IsFolder(id) && id != "friends" }
 
 // Even input pasted at a prompt must not introduce terminal control sequences.
 func plain(s string) string {
@@ -77,7 +77,8 @@ func bounded(s string) string {
 type source interface {
 	Index(context.Context, string) ([]content.Entry, bool, error)
 	Body(context.Context, string, string) (string, bool, error)
-	ImageAt(context.Context, string, int) (image.Image, error)
+	Bulletin(context.Context, string, content.Entry) (content.Bulletin, error)
+	ImageVariant(context.Context, string, int) (image.Image, bool, error)
 }
 
 type listing struct {
@@ -88,6 +89,7 @@ type listing struct {
 
 type article struct {
 	raw, slug                string
+	bulletinLabel            string
 	images                   []content.ImageRef
 	reported                 bool
 	loading, offline, failed bool
@@ -203,11 +205,12 @@ type indexResult struct {
 	err     error
 }
 type bodyResult struct {
-	request *article
-	text    string
-	images  []content.ImageRef
-	offline bool
-	err     error
+	request       *article
+	text          string
+	bulletinLabel string
+	images        []content.ImageRef
+	offline       bool
+	err           error
 }
 type formatted struct {
 	pane    *pane
@@ -333,10 +336,17 @@ func (m *model) open(p *pane) tea.Cmd {
 	a := &article{loading: true, slug: e.ID}
 	p.doc = a
 	ctx, client, id := m.ctx, m.client, p.folder
+	if content.IsBulletin(id) {
+		offline := m.lists[id].offline
+		return func() tea.Msg {
+			item, err := client.Bulletin(ctx, id, e)
+			return bodyResult{request: a, text: item.Text, bulletinLabel: item.Label, offline: offline, err: err}
+		}
+	}
 	return func() tea.Msg {
 		text, offline, err := client.Body(ctx, id, e.ID)
 		raw, images := content.PrepareArticle(text, e.Title)
-		return bodyResult{a, raw, images, offline, err}
+		return bodyResult{request: a, text: raw, images: images, offline: offline, err: err}
 	}
 }
 
@@ -365,6 +375,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a := v.request
 		a.loading, a.offline, a.failed, a.raw = false, v.offline, v.err != nil, v.text
 		a.images = v.images
+		a.bulletinLabel = v.bulletinLabel
 	case pictureResult:
 		m.photos.finish(v)
 	case formatted:
@@ -446,9 +457,15 @@ func (m *model) reflow() tea.Cmd {
 		}
 		p.rendering = w
 		raw := a.raw
+		plainText := content.IsBulletin(p.folder)
 		cmds = append(cmds, func() tea.Msg {
 			if ctx.Err() != nil {
 				return nil
+			}
+			if plainText {
+				// External text must not activate Markdown, images or math.
+				lines := strings.Split(ansi.Hardwrap(strings.ReplaceAll(raw, "\t", "    "), w, true), "\n")
+				return formatted{pane: p, doc: a, width: w, lines: lines}
 			}
 			lines, figs := content.RenderArticle(raw, a.images, w, rows, color)
 			return formatted{p, a, w, lines, figs, rows}
