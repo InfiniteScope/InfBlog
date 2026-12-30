@@ -130,7 +130,10 @@ func (c *readerChannel) resize(payload []byte) bool {
 	return true
 }
 
-type readerSession struct{ ssh.Session }
+type readerSession struct {
+	ssh.Session
+	largeDisplay bool
+}
 
 func (s readerSession) Pty() (ssh.Pty, <-chan ssh.Window, bool) {
 	p, _, ok := s.Session.Pty()

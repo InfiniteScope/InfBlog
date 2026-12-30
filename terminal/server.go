@@ -100,6 +100,9 @@ func readerServerWithViews(c *content.Client, key, viewKey string, color bool) (
 		return nil, err
 	}
 	sessions := make(chan struct{}, 10)
+	// Keep room for decoded pixels, in-flight encodes and split panes inside
+	// the public reader's memory limit. Normal-size terminals use no slot.
+	largeDisplays := make(chan struct{}, 2)
 	limits := &readerLimits{}
 	app := wishtea.MiddlewareWithProgramHandler(func(s ssh.Session) *tea.Program {
 		p, _, ok := s.Pty()
@@ -130,8 +133,9 @@ func readerServerWithViews(c *content.Client, key, viewKey string, color bool) (
 		if !useColor {
 			profile = colorprofile.NoTTY
 		}
+		remote, _ := s.(readerSession)
 		options := append(wishtea.MakeOptions(s),
-			tea.WithEnvironment(env), tea.WithColorProfile(profile), tea.WithFilter(readerDisplay),
+			tea.WithEnvironment(env), tea.WithColorProfile(profile), tea.WithFilter(displayFilter(remote.largeDisplay)),
 			tea.WithContext(s.Context()), tea.WithoutSignalHandler(), tea.WithFPS(30),
 		)
 		return tea.NewProgram(ui.NewAt(s.Context(), reader, loc.folder, loc.slug, "", useColor, loc.progress), options...)
@@ -151,7 +155,16 @@ func readerServerWithViews(c *content.Client, key, viewKey string, color bool) (
 				return
 			}
 			defer release()
-			next(readerSession{s})
+			remote := readerSession{Session: s}
+			if p, _, ok := s.Pty(); ok && (p.Window.Width > standardCols || p.Window.Height > standardRows) {
+				select {
+				case largeDisplays <- struct{}{}:
+					remote.largeDisplay = true
+					defer func() { <-largeDisplays }()
+				default:
+				}
+			}
+			next(remote)
 		}
 	}
 	srv, err := wish.NewServer(wish.WithHostKeyPath(key), ssh.EmulatePty(), wish.WithVersion("InfBlog"), wish.WithMiddleware(app, limit), wish.WithIdleTimeout(12*time.Minute), wish.WithMaxTimeout(90*time.Minute))
@@ -233,18 +246,26 @@ func serve(ctx context.Context, client *content.Client, addr, key, viewKey strin
 // Bound the renderer as well as the decoded image cache. Graphics backends
 // allocate a canvas in physical pixels. A remote window's pixel report has
 // no reliable relationship to its character dimensions during a resize.
-func readerDisplay(_ tea.Model, msg tea.Msg) tea.Msg {
-	switch v := msg.(type) {
-	case tea.WindowSizeMsg:
-		v.Width = min(180, max(1, v.Width))
-		v.Height = min(60, max(1, v.Height))
-		return v
-	case uv.PixelSizeEvent:
-		return nil // use explicit cell dimensions or the renderer's default
-	case uv.CellSizeEvent:
-		if v.Width < 1 || v.Height < 1 || v.Width > 10 || v.Height > 20 {
-			return nil
-		}
+const standardCols, standardRows = 108, 36
+
+func displayFilter(large bool) func(tea.Model, tea.Msg) tea.Msg {
+	cols, rows := standardCols, standardRows
+	if large {
+		cols, rows = 180, 60
 	}
-	return msg
+	return func(_ tea.Model, msg tea.Msg) tea.Msg {
+		switch v := msg.(type) {
+		case tea.WindowSizeMsg:
+			v.Width = min(cols, max(1, v.Width))
+			v.Height = min(rows, max(1, v.Height))
+			return v
+		case uv.PixelSizeEvent:
+			return nil // use explicit cell dimensions or the renderer's default
+		case uv.CellSizeEvent:
+			if v.Width < 1 || v.Height < 1 || v.Width > 10 || v.Height > 20 {
+				return nil
+			}
+		}
+		return msg
+	}
 }
