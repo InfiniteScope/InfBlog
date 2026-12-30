@@ -85,6 +85,10 @@
 - **书签提示的宽度与排版**：底部 `Toaster` 设了 `--width: 430px`（见 app/layout.tsx）。默认 356px 扣掉图标（16）与两个按钮后**文本区只剩 147px**，描述会折成「…要跳回上次的 / 位置吗？」；430px 下文本区 221px、描述单行。375px 窄屏仍会折成 2 行但不溢出屏幕。
 - **书签提示的进度条**：`components/blog/bookmark-prompt.tsx` 的 `CountdownBar` 是 sonner `description` 里的一棵 React 元素（`<span data-bm-countdown>`），时长由 `useId` 作用域的 `<style>` 注入 `--bookmark-prompt-ms`（在 effect 里注入，确保"设好变量"发生在"动画起跑"之前，否则条会先按默认时长跑）。卡片在 hover 时被 sonner 标记为 `data-expanded=true`，所以"桥"的隐藏规则必须写 `[data-expanded="true"]` 且加 `!important`（用 `background: transparent` 而非 `display: none`，保留 `height: calc(var(--gap)+1px)` 的占位以免与相邻 toast 重叠）。
 
+## 当前状态（2026-12-30 SSH 短命令）
+
+- 网页终端在帮助面板直接显示命令，按钮和 :ssh 共用逻辑。目录、列表和预览复制 ssh -p 2333 read@infinitescope.site。仅打开文章、文库或站点动态正文时带 -t、编码标识和当前进度。保留独立阅读器指纹校验提示，复制不可用时可手选。未改浏览量或看图逻辑。
+
 ## 当前状态（2026-12-30 终端阅读）
 
 - /terminal 独立按需读取公开目录和正文，保留原主题偏好。仅显示可见 Markdown，移除未引用定义和隐藏组件，不自动加载站外图片，不上报终端访问或阅读统计。加入 Pages Router 后导航参数可为空，保留兼容处理。

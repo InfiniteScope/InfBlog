@@ -1,7 +1,7 @@
 // pnpm exec tsx scripts/test-terminal.ts 3287
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { readerSSH } from "../lib/reader-ssh"
+import { readerCommand, readerSSH } from "../lib/reader-ssh"
 import {
   complete,
   folderFor,
@@ -15,7 +15,7 @@ const port = Number(process.argv[2] ?? 3000)
 assert(Number.isSafeInteger(port) && port > 0 && port < 65536)
 const base = "http://127.0.0.1:" + port
 
-test("SSH 入口隔开运维端口，外部地址需要指纹，复制命令不转发凭据", () => {
+test("SSH 入口隔开运维端口，公网地址必须带有效指纹", () => {
   const fingerprint = "SHA256:" + "A".repeat(43)
   const endpoint = "read@ssh.example.org:2333"
   assert.equal(readerSSH(endpoint, undefined), null)
@@ -31,11 +31,36 @@ test("SSH 入口隔开运维端口，外部地址需要指纹，复制命令不�
   }
   const ssh = readerSSH(endpoint, fingerprint)
   assert.equal(ssh?.fingerprint, fingerprint)
-  assert.match(
-    ssh!.command,
-    /^ssh -F none -t -ax -o ConnectTimeout=40 .*ClearAllForwardings=yes .*PreferredAuthentications=none -p 2333 read@ssh\.example\.org$/
-  )
+  assert.equal(ssh?.command, "ssh -p 2333 read@ssh.example.org")
   assert.ok(readerSSH("read@127.0.0.1:2333", undefined))
+})
+
+test("列表和预览均复制短命令，仅正在阅读的正文携带 PTY 与进度", () => {
+  const ssh = readerSSH(
+    "read@infinitescope.site:2333",
+    "SHA256:" + "A".repeat(43)
+  )!
+  const short = "ssh -p 2333 read@infinitescope.site"
+  const resume = "ssh -t -p 2333 read@infinitescope.site"
+  for (const focus of ["folders", "files", "preview"] as const) {
+    assert.equal(
+      readerCommand(ssh, { focus, folder: "posts" }, "one", 0.45),
+      short
+    )
+  }
+  for (const folder of ["posts", "docs", "updates"] as const) {
+    const pane = { focus: "reader", folder } as const
+    assert.equal(
+      readerCommand(ssh, pane, "one", 0.45),
+      `${resume} ${folder}/@b25l~450`
+    )
+    assert.equal(readerCommand(ssh, pane, "one"), `${resume} ${folder}/@b25l`)
+    assert.equal(readerCommand(ssh, pane, "a".repeat(513)), short)
+    assert.equal(readerCommand(ssh, pane), short)
+  }
+  for (const folder of ["feed", "tech", "friends"] as const) {
+    assert.equal(readerCommand(ssh, { focus: "reader", folder }, "one"), short)
+  }
 })
 
 test("目录和命令只在终端内解析", () => {
@@ -108,10 +133,16 @@ test("目录不含全文，阅读时按目录与条目标识取正文", async ()
         assert.equal(res.status, 200)
         assert.equal(res.headers.get("cache-control"), "no-store")
         assert.equal(typeof (await res.json()).content, "string")
-        const personal = await fetch(url + "?slug=" + encodeURIComponent(row.id), {
-          headers: { "X-InfBlog-Offline": "1" },
-        })
-        assert.equal(personal.headers.get("cache-control"), "private, max-age=0")
+        const personal = await fetch(
+          url + "?slug=" + encodeURIComponent(row.id),
+          {
+            headers: { "X-InfBlog-Offline": "1" },
+          }
+        )
+        assert.equal(
+          personal.headers.get("cache-control"),
+          "private, max-age=0"
+        )
         assert.match(personal.headers.get("vary") ?? "", /X-InfBlog-Offline/i)
       }
     }

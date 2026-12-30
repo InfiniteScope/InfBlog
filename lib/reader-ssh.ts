@@ -1,3 +1,8 @@
+import {
+  terminalLocation,
+  type Pane,
+} from "@/components/editions/terminal/model"
+
 export interface ReaderSSH {
   command: string
   fingerprint: string | null
@@ -20,11 +25,20 @@ export function readerSSH(
   // 公网入口必须同时发布独立的主机指纹，供访客首次连接核对。
   if (!fingerprint && host !== "127.0.0.1" && host !== "localhost") return null
   return {
-    command:
-      "ssh -F none -t -ax -o ConnectTimeout=40 -o ClearAllForwardings=yes -o PreferredAuthentications=none -p " +
-      port +
-      " read@" +
-      host,
+    command: `ssh -p ${port} read@${host}`,
     fingerprint: fingerprint || null,
   }
+}
+
+// 只有正文续读才需要远程参数和显式 PTY，目录、选中项和预览均不携带阅读位置。
+export function readerCommand(
+  ssh: ReaderSSH,
+  pane: Pick<Pane, "focus" | "folder">,
+  id?: string,
+  progress = 0
+) {
+  if (pane.focus !== "reader" || !id) return ssh.command
+  const path = terminalLocation(pane.folder, id, progress)
+  if (path === pane.folder) return ssh.command
+  return ssh.command.replace(/^ssh /, "ssh -t ") + " " + path
 }

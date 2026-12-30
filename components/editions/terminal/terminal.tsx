@@ -14,6 +14,7 @@ import {
   X,
 } from "lucide-react"
 import { PaneView, readable } from "./pane"
+import { readerCommand, type ReaderSSH } from "@/lib/reader-ssh"
 import {
   type Catalog,
   type Entry,
@@ -26,7 +27,6 @@ import {
   initialPane,
   newTab,
   sections,
-  terminalLocation,
   visible,
 } from "./model"
 import s from "./terminal.module.css"
@@ -39,7 +39,7 @@ export function Terminal({
   entries,
 }: {
   initialFolder: Folder
-  ssh: import("@/lib/reader-ssh").ReaderSSH | null
+  ssh: ReaderSSH | null
   entries: Entry[] | null
 }) {
   const [tabs, setTabs] = useState<Workspace[]>(() => [
@@ -59,6 +59,7 @@ export function Terminal({
   const [mode, setMode] = useState<"normal" | "command" | "find">("normal")
   const [draft, setDraft] = useState("")
   const [copyLine, setCopyLine] = useState("")
+  const [copyStatus, setCopyStatus] = useState("")
   const [hint, setHint] = useState("")
   const input = useRef<HTMLInputElement>(null)
   const help = useRef<HTMLDialogElement>(null)
@@ -97,8 +98,10 @@ export function Terminal({
     }
   }, [tab.panes, catalog, failures])
   useEffect(() => {
-    setCopyLine("")
-  }, [tabId, pane.folder, pane.index, pane.focus, tab.current])
+    if (!copyStatus) return
+    const timer = setTimeout(() => setCopyStatus(""), 2400)
+    return () => clearTimeout(timer)
+  }, [copyStatus])
   useEffect(() => {
     if (!hint) return
     const timer = setTimeout(() => setHint(""), 3200)
@@ -165,26 +168,27 @@ export function Terminal({
     update({ ...initialPane(pane.id, folder) })
     setFailures((f) => ({ ...f, [folder]: false }))
   }
+  function currentCommand() {
+    if (!ssh) return ""
+    const reader =
+      pane.focus === "reader"
+        ? document.querySelector<HTMLElement>(
+            '[data-pane="' + pane.id + '"] [data-scroll]'
+          )
+        : null
+    const fraction = reader
+      ? reader.scrollTop /
+        Math.max(1, reader.scrollHeight - reader.clientHeight)
+      : 0
+    return readerCommand(ssh, pane, selected?.id, fraction)
+  }
   async function copySSH() {
     if (!ssh) return setHint("此站尚未开启 SSH 阅读")
-    const reader = document.querySelector<HTMLElement>(
-      '[data-pane="' + pane.id + '"] [data-scroll]'
-    )
-    const current = pane.focus === "reader" && reader
-    const fraction = current
-      ? current.scrollTop /
-        Math.max(1, current.scrollHeight - current.clientHeight)
-      : 0
-    const path = terminalLocation(
-      pane.folder,
-      pane.focus === "folders" ? undefined : selected?.id,
-      fraction
-    )
-    const line = ssh.command + " " + path
-    setCopyLine(line)
+    const line = help.current?.open ? copyLine : currentCommand()
     try {
       await navigator.clipboard.writeText(line)
-      if (!help.current?.open)
+      if (help.current?.open) setCopyStatus("已复制")
+      else
         setHint(
           ssh.fingerprint
             ? "已复制命令 · 按 ? 核对 SSH 指纹"
@@ -192,10 +196,13 @@ export function Terminal({
         )
     } catch {
       if (!help.current?.open) showHelp()
+      setCopyStatus("请手动复制")
     }
   }
   function showHelp() {
     endInput()
+    setCopyLine(currentCommand())
+    setCopyStatus("")
     help.current?.showModal()
   }
   function open(i = pane.index) {
@@ -699,12 +706,22 @@ export function Terminal({
           </code>
           {ssh && (
             <>
-              <div>
-                <button type="button" onClick={() => void copySSH()}>
-                  复制当前 SSH 阅读命令
-                </button>
+              <div className={s.sshTools}>
                 <kbd>:ssh</kbd>
+                <button
+                  type="button"
+                  onClick={() => void copySSH()}
+                  aria-live="polite"
+                >
+                  {copyStatus ||
+                    (copyLine && copyLine !== ssh.command
+                      ? "复制 SSH 续读命令"
+                      : "复制 SSH 连接命令")}
+                </button>
               </div>
+              <code className={s.copyLine} aria-label="SSH 阅读命令">
+                {copyLine || ssh.command}
+              </code>
               {ssh.fingerprint && (
                 <>
                   <p>首次连接请核对主机指纹。阅读无需密码或个人密钥。</p>
@@ -712,11 +729,6 @@ export function Terminal({
                     {ssh.fingerprint}
                   </code>
                 </>
-              )}
-              {copyLine && (
-                <code className={s.copyLine} aria-label="SSH 阅读命令">
-                  {copyLine}
-                </code>
               )}
             </>
           )}
