@@ -433,7 +433,7 @@ func (m *model) reflow() tea.Cmd {
 			height := textHeight(b.h)
 			rows = inlineRows(w, height)
 			protocol := m.photos.support.Protocol
-			if height >= 4 && (protocol == tea.ImageProtocolSixel || protocol == tea.ImageProtocolITerm2) {
+			if height >= 3 && (protocol == tea.ImageProtocolSixel || protocol == tea.ImageProtocolITerm2) {
 				p.dockRows = min(rows, height/2)
 				rows = 0
 			}

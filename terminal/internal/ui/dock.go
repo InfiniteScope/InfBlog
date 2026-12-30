@@ -73,6 +73,14 @@ func (m *model) dock(b box, lines []string, images *[]tea.Image, x, y int) {
 		}
 		lines[i] = fit(spaces(margin)+m.fg(ink, center(ansi.Truncate(label, width, "…"), width)), b.w)
 	}
+	// Bubble Tea enables hardware scrolling on Unix, even over SSH to
+	// Windows. Ultraviolet hashes cell contents (not styles) to detect
+	// shifted rows. A hardware scroll invalidates every overlay below it.
+	// Distinguish the text rows in the two existing blank margin cells
+	// so these panes use cell diffs. Do not alter the article or its width.
+	for i := top; i < end; i++ {
+		lines[i] = fixedRow(lines[i], y+i)
+	}
 	// No text may be painted behind the graphics region, even for one
 	// refresh. That would make Bubble Tea erase and resend the entire image.
 	for i := end; i < b.h; i++ {
@@ -97,4 +105,13 @@ func (m *model) pageStep() int {
 		return max(1, textHeight(b.h)-p.dockRows-1)
 	}
 	return max(1, b.h-3)
+}
+
+// The eleven single-cell typographic spaces U+2000..U+200A encode
+// 121 distinct screen rows. The UI caps terminal height at 120.
+func fixedRow(line string, row int) string {
+	if !strings.HasSuffix(line, "  ") {
+		return line
+	}
+	return line[:len(line)-2] + string([]rune{0x2000 + rune(row/11), 0x2000 + rune(row%11)})
 }
