@@ -1,9 +1,11 @@
 import {
   createContext,
+  useCallback,
   useEffect,
   useRef,
   useState,
   type ReactNode,
+  type SetStateAction,
 } from "react"
 import {
   ChevronLeft,
@@ -26,7 +28,7 @@ interface Selection {
 
 export function ImageGallery({ children }: { children: ReactNode }) {
   const [selection, select] = useState<Selection | null>(null)
-  function open(button: HTMLButtonElement) {
+  const open = useCallback((button: HTMLButtonElement) => {
     // 只收集本篇已经通过同源校验的插图，不预取其他图片或查询相邻窗格。
     const article = button.closest("article")
     const paper = article?.closest<HTMLElement>("[data-scroll]")
@@ -48,7 +50,7 @@ export function ImageGallery({ children }: { children: ReactNode }) {
         paper.scrollTo(scrollLeft, scrollTop)
       },
     })
-  }
+  }, [])
   return (
     <OpenImage.Provider value={open}>
       {children}
@@ -107,6 +109,38 @@ const middle = (a: Point, b: Point) => ({
 })
 const difference = (a: Point, b: Point) => ({ x: a.x - b.x, y: a.y - b.y })
 
+// 触控板与多点触屏可能在一次屏幕刷新内上报多次位移。
+// 按顺序累积几何变换，每帧仅提交一次 React 更新。
+function useFrameView() {
+  const latest = useRef(initial)
+  const pending = useRef<number | null>(null)
+  const [view, commit] = useState(initial)
+  const cancel = useCallback(() => {
+    if (pending.current !== null) cancelAnimationFrame(pending.current)
+    pending.current = null
+  }, [])
+  useEffect(() => cancel, [cancel])
+  const setView = useCallback(
+    (action: SetStateAction<typeof initial>) => {
+      if (typeof action !== "function") {
+        cancel()
+        latest.current = action
+        commit(action)
+        return
+      }
+      latest.current = action(latest.current)
+      if (pending.current === null) {
+        pending.current = requestAnimationFrame(() => {
+          pending.current = null
+          commit(latest.current)
+        })
+      }
+    },
+    [cancel]
+  )
+  return [view, setView] as const
+}
+
 function GalleryDialog({ photos, index, restore }: Selection) {
   const dialog = useRef<HTMLDialogElement>(null)
   const stage = useRef<HTMLDivElement>(null)
@@ -114,7 +148,7 @@ function GalleryDialog({ photos, index, restore }: Selection) {
   const points = useRef(new Map<number, Point>())
   const swipe = useRef<Point | null>(null)
   const [current, setCurrent] = useState(index)
-  const [view, setView] = useState(initial)
+  const [view, setView] = useFrameView()
   const [frame, setFrame] = useState<Frame | null>(null)
   const [failed, setFailed] = useState(false)
   const photo = photos[current]
@@ -157,7 +191,7 @@ function GalleryDialog({ photos, index, restore }: Selection) {
       resize.disconnect()
       img.removeEventListener("load", measure)
     }
-  }, [current])
+  }, [current, setView])
   function relative(e: { clientX: number; clientY: number }) {
     const box = stage.current!.getBoundingClientRect()
     return {
@@ -181,7 +215,7 @@ function GalleryDialog({ photos, index, restore }: Selection) {
     }
     el.addEventListener("wheel", wheel, { passive: false })
     return () => el.removeEventListener("wheel", wheel)
-  }, [frame])
+  }, [frame, setView])
   const actual = frame ? 1 / frame.fit : 1
   const percent = frame ? Math.round(100 * view.scale * frame.fit) + "%" : "—"
   return (
@@ -298,6 +332,8 @@ function GalleryDialog({ photos, index, restore }: Selection) {
           key={current}
           ref={image}
           draggable={false}
+          decoding="async"
+          fetchPriority="high"
           referrerPolicy="no-referrer"
           alt={photo.alt}
           src={photo.src}

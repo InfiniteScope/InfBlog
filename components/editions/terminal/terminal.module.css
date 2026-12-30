@@ -17,6 +17,7 @@
   position: fixed;
   inset: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: 49px 61px minmax(0, 1fr) 62px 34px;
   background: var(--base);
   color: var(--text);
@@ -733,6 +734,7 @@
   cursor: grabbing;
 }
 .paper [data-terminal-gallery] img {
+  will-change: transform;
   max-height: 100%;
   margin: 0;
   border-radius: 0;
@@ -761,6 +763,32 @@
 .paper [data-terminal-gallery] button:enabled:hover {
   color: var(--green);
   background: #a8bfff18;
+}
+.paper [data-terminal-math] {
+  color: #d9def2;
+  font-family: "Cambria Math", "STIX Two Math", math, serif;
+  font-size: 1.08em;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.paper [data-terminal-math="display"] {
+  display: block;
+  max-width: 100%;
+  min-height: 2.8em;
+  overflow: auto hidden;
+  padding: 0.55em 0;
+  text-align: center;
+  color: #c4d8ff;
+}
+.paper [data-terminal-math="display"] math {
+  width: max-content;
+  margin: 0 auto;
+}
+.paper [data-terminal-math="inline"] > span {
+  display: inline-block;
+  vertical-align: middle;
+  max-width: 100%;
+  overflow: auto hidden;
 }
 .paper blockquote {
   margin: 16px 0;

@@ -1,6 +1,8 @@
 import { createContext, memo, useContext, useState, useEffect } from "react"
 import ReactMarkdown from "react-markdown"
 import remarkGfm from "remark-gfm"
+import remarkMath from "remark-math"
+import { FormulaScope } from "./formula-scope"
 import { trackTerminalRead } from "@/lib/terminal-view-client"
 import { ImageGallery, OpenImage } from "./image-gallery"
 import type { Entry, Folder } from "./model"
@@ -111,27 +113,100 @@ function Reader({ folder, entry }: { folder: Folder; entry: Entry }) {
     )
   if (body === null) return <p role="status">正在读取正文…</p>
   return (
+    <ReaderMarkdown
+      body={body}
+      page={window.location.href}
+      title={entry.title}
+    />
+  )
+}
+
+// 避免粘贴到 Markdown 的 ANSI 样式、OSC 超链接和其他控制符挤进正文。
+// 只剥离真实控制字符，保留代码中的字面量 \x1b 等示例。
+function cleanSource(source: string, title: string) {
+  const markdown = source
+    .replace(/\r+\n?/g, "\n")
+    .replace(/(?:\x1b\]|\x9d)[^\x07\x1b\x9c\n]*(?:\x07|\x1b\\|\x9c)/g, "")
+    .replace(/(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]/g, "")
+    .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g, "")
+  // Pane 已显示标题。仅在正文第一个一级标题相同时去重。
+  return markdown.replace(
+    /^(?:[ \t]*\n)* {0,3}#[ \t]+([^\n]+)\n?/,
+    (line, heading: string) => (heading.trim() === title.trim() ? "" : line)
+  )
+}
+
+export function ReaderMarkdown({
+  body,
+  page,
+  title,
+}: {
+  body: string
+  page: string
+  title: string
+}) {
+  const source = cleanSource(body, title)
+  return (
     <ImageGallery>
-      <ReactMarkdown
-        skipHtml
-        remarkPlugins={[remarkGfm]}
-        components={{
-          a: ({ children, href }) => (
-            <a href={href} target="_blank" rel="noopener noreferrer">
-              <WithinLink.Provider value>{children}</WithinLink.Provider>
-            </a>
-          ),
-          img: ({ src, alt }) => (
-            <ReaderImage
-              page={window.location.href}
-              alt={alt}
-              src={typeof src === "string" ? src : undefined}
-            />
-          ),
-        }}
-      >
-        {body}
-      </ReactMarkdown>
+      <FormulaScope>
+        <ReactMarkdown
+          skipHtml
+          remarkPlugins={[remarkMath, remarkGfm]}
+          components={{
+            a: ({ children, href }) => (
+              <a href={href} target="_blank" rel="noopener noreferrer">
+                <WithinLink.Provider value>{children}</WithinLink.Provider>
+              </a>
+            ),
+            img: ({ src, alt }) => (
+              <ReaderImage
+                page={page}
+                alt={alt}
+                src={typeof src === "string" ? src : undefined}
+              />
+            ),
+            pre: ({ node, children }) => {
+              const child = node?.children[0]
+              const classes =
+                child?.type === "element" && child.properties.className
+              return Array.isArray(classes) &&
+                classes.includes("math-display") ? (
+                <>{children}</>
+              ) : (
+                <pre>{children}</pre>
+              )
+            },
+            code: ({ node, className, children }) => {
+              const inline = className?.split(" ").includes("math-inline")
+              if (!inline && !className?.split(" ").includes("math-display"))
+                return <code className={className}>{children}</code>
+              const start = node?.position?.start.offset ?? -1
+              const end = node?.position?.end.offset ?? -1
+              // remark-math 将独占一行的 $$…$$ 也标为 inlineMath。
+              const display =
+                !inline ||
+                (source.startsWith("$$", start) &&
+                  !source
+                    .slice(source.lastIndexOf("\n", start) + 1, start)
+                    .trim() &&
+                  /^[ \t]*(?:\n|$)/.test(source.slice(end)))
+              if (
+                inline &&
+                /^\d/.test(source[end]) &&
+                /^\$\d/.test(source.slice(start))
+              )
+                return <>{source.slice(start, end)}</>
+              return (
+                <span data-terminal-math={display ? "display" : "inline"}>
+                  {children}
+                </span>
+              )
+            },
+          }}
+        >
+          {source}
+        </ReactMarkdown>
+      </FormulaScope>
     </ImageGallery>
   )
 }
