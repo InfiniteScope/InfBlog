@@ -662,6 +662,106 @@
   border-radius: 6px;
   margin: 14px auto;
 }
+.paper button[data-terminal-image] {
+  display: block;
+  margin: 14px auto;
+  max-width: 100%;
+  cursor: zoom-in;
+  border-radius: 6px;
+}
+.paper button[data-terminal-image] img {
+  margin: 0;
+}
+.paper button[data-terminal-image]:focus-visible {
+  outline-offset: 3px;
+}
+.paper [data-terminal-gallery] {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right)
+    env(safe-area-inset-bottom) env(safe-area-inset-left);
+  border: 0;
+  background: #0b0d13f7;
+  color: var(--text);
+  font: 14px/1.5 var(--mono);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+.paper [data-terminal-gallery][open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+.paper [data-terminal-gallery] header,
+.paper [data-terminal-gallery] footer {
+  display: flex;
+  align-items: center;
+  padding: 6px clamp(6px, 2vw, 28px);
+  gap: clamp(2px, 1vw, 12px);
+}
+.paper [data-terminal-gallery] header span {
+  flex: none;
+  margin: 0 8px;
+  color: var(--green);
+}
+.paper [data-terminal-gallery] strong {
+  flex: 1;
+  min-width: 0;
+  font: 14px/1.4 var(--sans);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.paper [data-terminal-gallery] > div {
+  position: relative;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: center;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.paper [data-terminal-gallery] > div[data-zoomed="true"] {
+  cursor: grab;
+}
+.paper [data-terminal-gallery] > div[data-zoomed="true"]:active {
+  cursor: grabbing;
+}
+.paper [data-terminal-gallery] img {
+  max-height: 100%;
+  margin: 0;
+  border-radius: 0;
+  pointer-events: none;
+}
+.paper [data-terminal-gallery] [role="status"] {
+  position: absolute;
+  color: var(--muted);
+}
+.paper [data-terminal-gallery] footer {
+  justify-content: center;
+  padding-block: clamp(5px, 2vh, 18px);
+}
+.paper [data-terminal-gallery] button {
+  display: grid;
+  place-items: center;
+  width: clamp(36px, 13vw, 44px);
+  height: 44px;
+  border-radius: 9px;
+  color: var(--text);
+}
+.paper [data-terminal-gallery] button[aria-label="原始尺寸"] {
+  width: 6ch;
+  color: var(--blue);
+}
+.paper [data-terminal-gallery] button:enabled:hover {
+  color: var(--green);
+  background: #a8bfff18;
+}
 .paper blockquote {
   margin: 16px 0;
   padding: 0 16px;

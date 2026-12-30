@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto"
 
 import { prisma } from "@/lib/prisma"
+import { formatDate } from "@/lib/format-date"
 
 export interface PostViewStats {
   totalViews: number
@@ -14,10 +15,10 @@ export interface PostViewStats {
  * 与 `Prisma PostStats.type` 对应；文章侧调用点全部沿用默认值，无需改动。
  */
 export type StatsType = "post" | "doc"
+export type ReadingSource = "web" | "terminal" | "ssh" | "native"
 
 export function currentMonthKey(now: Date = new Date()): string {
-  // 用服务器本地时区（Asia/Shanghai）；显式传参只是为了可测试跨年边界
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`
+  return formatDate(now.toISOString()).slice(0, 7)
 }
 
 /** 访客指纹：IP + UA 哈希，用于点赞幂等（无需登录） */
@@ -35,28 +36,40 @@ export function visitorKeyFrom(request: Request): string {
 /** 浏览 +1（跨月自动清零月计数），返回最新统计 */
 export async function trackPostView(
   slug: string,
-  type: StatsType = "post"
+  type: StatsType = "post",
+  source: ReadingSource = "web"
 ): Promise<PostViewStats> {
   const monthKey = currentMonthKey()
-  const stats = await prisma.postStats.upsert({
-    where: { type_slug: { type, slug } },
-    create: { type, slug, totalViews: 1, monthKey, monthViews: 1 },
-    update: {
-      totalViews: { increment: 1 },
-      monthViews: { increment: 1 },
-    },
-  })
-
-  // 跨月：清零月计数（upsert 无法原子处理，读改写一次）
-  if (stats.monthKey !== monthKey) {
-    const fixed = await prisma.postStats.update({
-      where: { type_slug: { type, slug } },
-      data: { monthKey, monthViews: 1 },
-    })
-    return pick(fixed)
+  const terminal = Number(source === "terminal")
+  const ssh = Number(source === "ssh")
+  const native = Number(source === "native")
+  // 单条 SQLite 语句同步更新总数、来源与月份。月初并发阅读不做读后清零。
+  const [row] = await prisma.$queryRaw<PostViewStats[]>`
+    INSERT INTO post_stats (
+      type, slug, totalViews, monthKey, monthViews,
+      terminalViews, terminalMonthViews, sshViews, sshMonthViews, nativeViews, nativeMonthViews
+    ) VALUES (
+      ${type}, ${slug}, 1, ${monthKey}, 1,
+      ${terminal}, ${terminal}, ${ssh}, ${ssh}, ${native}, ${native}
+    )
+    ON CONFLICT(type, slug) DO UPDATE SET
+      totalViews = totalViews + 1,
+      terminalViews = terminalViews + excluded.terminalViews,
+      sshViews = sshViews + excluded.sshViews,
+      nativeViews = nativeViews + excluded.nativeViews,
+      monthViews = (CASE WHEN monthKey = excluded.monthKey THEN monthViews ELSE 0 END) + 1,
+      terminalMonthViews = (CASE WHEN monthKey = excluded.monthKey THEN terminalMonthViews ELSE 0 END) + excluded.terminalViews,
+      sshMonthViews = (CASE WHEN monthKey = excluded.monthKey THEN sshMonthViews ELSE 0 END) + excluded.sshViews,
+      nativeMonthViews = (CASE WHEN monthKey = excluded.monthKey THEN nativeMonthViews ELSE 0 END) + excluded.nativeViews,
+      monthKey = excluded.monthKey
+    RETURNING totalViews, monthViews, likes, favorites
+  `
+  return {
+    totalViews: Number(row.totalViews),
+    monthViews: Number(row.monthViews),
+    likes: Number(row.likes),
+    favorites: Number(row.favorites),
   }
-
-  return pick(stats)
 }
 
 /** 只读统计（不计数） */
@@ -67,7 +80,9 @@ export async function getPostStats(
   const stats = await prisma.postStats.findUnique({
     where: { type_slug: { type, slug } },
   })
-  return stats ? pick(stats) : { totalViews: 0, monthViews: 0, likes: 0, favorites: 0 }
+  return stats
+    ? pick(stats)
+    : { totalViews: 0, monthViews: 0, likes: 0, favorites: 0 }
 }
 
 /** 批量统计（列表页用），返回 slug -> stats */
@@ -229,9 +244,9 @@ export async function hasFavorited(
 }
 
 /** 用户收藏列表（新→旧） */
-export async function getUserFavorites(userId: string): Promise<
-  Array<{ slug: string; favoritedAt: Date }>
-> {
+export async function getUserFavorites(
+  userId: string
+): Promise<Array<{ slug: string; favoritedAt: Date }>> {
   const rows = await prisma.postFavorite.findMany({
     where: { userId },
     orderBy: { createdAt: "desc" },

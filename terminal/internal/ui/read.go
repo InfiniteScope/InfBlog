@@ -1,8 +1,11 @@
 package ui
 
 import (
+	"fmt"
+	"image"
 	"strings"
 
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"infblog/terminal/internal/content"
@@ -26,6 +29,36 @@ func (m *model) details(row content.Entry) string {
 		meta = append(meta, m.fg(blue, row.Detail))
 	}
 	return strings.Join(meta, m.fg(edge, "  /  "))
+}
+
+func (m *model) illustrate(b box, lines []string, images *[]tea.Image, x, y int) {
+	p := b.pane
+	if p.focus != reading || p.doc == nil || m.mode == "?" || p.rendered != paperWidth(b.w) {
+		return
+	}
+	top := b.h - textHeight(b.h)
+	margin := (b.w - p.rendered) / 2
+	viewport := image.Rect(margin, top, margin+p.rendered, b.h)
+	scroll := bound(p.scroll, lastLine(p, b.h))
+	for _, f := range p.figures {
+		row := top + f.Row - scroll
+		if row >= b.h || row+p.figureRows < top {
+			continue
+		}
+		ref := p.doc.images[f.Index]
+		m.drawPhoto(lines, images, ref.Path, x, y, b.w, p.doc.offline, viewport, row, p.figureRows, 1)
+		if caption := row + p.figureRows; caption >= top && caption < b.h {
+			label := fmt.Sprintf("图 %02d", f.Index+1)
+			if ref.Alt != "" {
+				label += "  " + ref.Alt
+			}
+			ink := muted
+			if p.match == f.Row+p.figureRows && p.term != "" {
+				ink = gold
+			}
+			lines[caption] = fit(spaces(margin)+m.fg(ink, center(ansi.Truncate(label, p.rendered, "…"), p.rendered)), b.w)
+		}
+	}
 }
 
 func (m *model) paper(b box) []string {

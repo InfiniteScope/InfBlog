@@ -237,6 +237,13 @@ model PostStats {
   totalViews Int    @default(0)
   monthKey   String @default("") // "YYYY-MM"，跨月自动清零 monthViews
   monthViews Int    @default(0)
+  // 普通网页数由总数扣除以下三个来源得到。只存汇总，不落库阅读事件或访客标识。
+  terminalViews      Int @default(0)
+  terminalMonthViews Int @default(0)
+  sshViews           Int @default(0)
+  sshMonthViews      Int @default(0)
+  nativeViews        Int @default(0)
+  nativeMonthViews   Int @default(0)
   likes      Int    @default(0)
   favorites  Int    @default(0)
 

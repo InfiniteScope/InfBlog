@@ -41,6 +41,7 @@ type Client struct {
 	http     *http.Client
 	cache    *diskCache
 	posts    atomic.Pointer[rssPosts]
+	views    *viewTarget
 }
 
 func New(baseURL, cacheDir string) (*Client, error) {
@@ -69,6 +70,7 @@ func NewWithPublicBase(baseURL, cacheDir, publicBase string) (*Client, error) {
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
 		cache: newCache(cacheDir),
+		views: nativeViews(base),
 	}, nil
 }
 

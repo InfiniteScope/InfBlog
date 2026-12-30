@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation"
 
 import { auth } from "@/auth"
+import { ReadingSources } from "@/components/admin/reading-sources"
 import {
   DIRECT_SOURCE,
   INTERNAL_SOURCE,
@@ -105,6 +106,8 @@ export default async function AdminTrafficPage() {
           </div>
         ))}
       </div>
+
+      <ReadingSources />
 
       {total30 === 0 ? (
         <div className="rounded-xl border border-dashed border-border bg-card/30 p-10 text-center text-muted-foreground">

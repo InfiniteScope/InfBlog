@@ -7,6 +7,7 @@ import (
 	"image"
 	_ "image/jpeg"
 	_ "image/png"
+	"math"
 	"mime"
 	"net/http"
 	"net/url"
@@ -15,40 +16,32 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/yuin/goldmark"
-	"github.com/yuin/goldmark/ast"
-	"github.com/yuin/goldmark/text"
 	"golang.org/x/image/draw"
 	_ "golang.org/x/image/webp"
 )
 
 const (
 	thumbnailSide  = 640
+	MaxDetailSide  = 1280
+	PreviewSide    = 512
+	PreviewPixels  = 128 << 10
+	DetailPixels   = 768 << 10
 	maxImageSide   = 4096
 	maxImagePixels = 4 << 20
 )
 
-// Bound peak decoded image memory even when multiple readers request images.
+// Two downloads, but only one full-size decode at a time across all readers.
 var imageSlots = make(chan struct{}, 2)
+var decodeSlot = make(chan struct{}, 1)
 
 // FirstImage skips code examples, HTML, remote embeds and unsupported formats.
 // Looking up a reference does no I/O.
 func FirstImage(markdown string) string {
-	if len(markdown) > maxResponse {
+	_, images := PrepareImages(markdown)
+	if len(images) == 0 {
 		return ""
 	}
-	doc := goldmark.New().Parser().Parse(text.NewReader([]byte(markdown)))
-	var found string
-	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
-		if img, ok := n.(*ast.Image); ok && entering {
-			if decoded, _ := imagePath(string(img.Destination)); decoded != "" {
-				found = decoded
-				return ast.WalkStop, nil
-			}
-		}
-		return ast.WalkContinue, nil
-	})
-	return found
+	return images[0].Path
 }
 
 // Decode each segment independently. Escaped separators, hidden directories,
@@ -85,6 +78,13 @@ func imagePath(raw string) (string, string) {
 // Image returns only decoded pixels. The UI chooses the display protocol.
 // No terminal output is derived from image metadata or arbitrary source URLs.
 func (c *Client) Image(ctx context.Context, raw string) (image.Image, error) {
+	return c.ImageAt(ctx, raw, thumbnailSide)
+}
+
+// ImageAt keeps the same input limits at every zoom level. Only the output
+// resolution varies. Never pass the original file or its metadata to a TTY.
+func (c *Client) ImageAt(ctx context.Context, raw string, longest int) (image.Image, error) {
+	longest = min(MaxDetailSide, max(1, longest))
 	p, format := imagePath(raw)
 	if p == "" {
 		return nil, errors.New("仅支持站内 PNG、JPEG、WebP 静态插图")
@@ -129,6 +129,12 @@ func (c *Client) Image(ctx context.Context, raw string) (image.Image, error) {
 	if w < 1 || h < 1 || max(w, h) > maxImageSide || w*h > maxImagePixels {
 		return nil, errors.New("插图尺寸过大")
 	}
+	select {
+	case decodeSlot <- struct{}{}:
+		defer func() { <-decodeSlot }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -139,11 +145,22 @@ func (c *Client) Image(ctx context.Context, raw string) (image.Image, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if side := max(w, h); side > thumbnailSide {
-		w = max(1, w*thumbnailSide/side)
-		h = max(1, h*thumbnailSide/side)
+	return FitImage(src, longest), nil
+}
+
+// FitImage enforces both a pixel budget and a longest edge. A wide diagram
+// can keep more detail than a square photo with the same memory cost.
+func FitImage(src image.Image, longest int) image.Image {
+	longest = min(MaxDetailSide, max(1, longest))
+	pixels := DetailPixels
+	if longest <= PreviewSide {
+		pixels = PreviewPixels
 	}
+	w, h := src.Bounds().Dx(), src.Bounds().Dy()
+	scale := min(1.0, float64(longest)/float64(max(w, h)), math.Sqrt(float64(pixels)/float64(w*h)))
+	w = max(1, int(float64(w)*scale))
+	h = max(1, int(float64(h)*scale))
 	dst := image.NewRGBA(image.Rect(0, 0, w, h))
 	draw.ApproxBiLinear.Scale(dst, dst.Bounds(), src, src.Bounds(), draw.Src, nil)
-	return dst, nil
+	return dst
 }

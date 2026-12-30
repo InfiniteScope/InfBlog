@@ -42,7 +42,7 @@ func (s *fakeSite) Body(ctx context.Context, id, slug string) (string, bool, err
 	}
 	return "## " + slug + "\n\n" + strings.Repeat("正文段落\n\n", 40) + "文内匹配\n\n![图](/images/preview.jpg)", s.offline, nil
 }
-func (s *fakeSite) Image(ctx context.Context, path string) (image.Image, error) {
+func (s *fakeSite) ImageAt(ctx context.Context, path string, longest int) (image.Image, error) {
 	s.pictures++
 	img := image.NewRGBA(image.Rect(0, 0, 4, 4))
 	img.Set(0, 0, color.White)

@@ -77,7 +77,7 @@ func bounded(s string) string {
 type source interface {
 	Index(context.Context, string) ([]content.Entry, bool, error)
 	Body(context.Context, string, string) (string, bool, error)
-	Image(context.Context, string) (image.Image, error)
+	ImageAt(context.Context, string, int) (image.Image, error)
 }
 
 type listing struct {
@@ -87,8 +87,9 @@ type listing struct {
 }
 
 type article struct {
-	raw                      string
-	picture                  *picture
+	raw, slug                string
+	images                   []content.ImageRef
+	reported                 bool
 	loading, offline, failed bool
 }
 
@@ -110,6 +111,8 @@ type pane struct {
 	previous              focus
 	doc                   *article
 	lines                 []string
+	figures               []content.Figure
+	figureRows, pageRows  int
 	rendered, rendering   int
 	scroll, previewScroll int
 	term                  string
@@ -125,6 +128,8 @@ type tab struct {
 type model struct {
 	ctx                context.Context
 	client             source
+	reads              *content.ReadSession
+	photos             gallery
 	color              bool
 	showPicture        bool
 	width, height      int
@@ -143,6 +148,7 @@ func New(ctx context.Context, client *content.Client, folder, slug, filter strin
 // NewAt transfers the first article's relative reading position from the web.
 func NewAt(ctx context.Context, client *content.Client, folder, slug, filter string, color bool, fraction float64) tea.Model {
 	m := newModel(ctx, client, folder, slug, filter, color)
+	m.reads = client.NewReadSession()
 	if slug != "" && fraction > 0 {
 		m.active().seek = min(1, fraction)
 	}
@@ -199,14 +205,17 @@ type indexResult struct {
 type bodyResult struct {
 	request *article
 	text    string
+	images  []content.ImageRef
 	offline bool
 	err     error
 }
 type formatted struct {
-	pane  *pane
-	doc   *article
-	width int
-	lines []string
+	pane    *pane
+	doc     *article
+	width   int
+	lines   []string
+	figures []content.Figure
+	rows    int
 }
 
 func (m *model) load(id string, refresh bool) tea.Cmd {
@@ -301,6 +310,8 @@ func (p *pane) leave() {
 	p.slug = ""
 	p.doc = nil
 	p.lines = nil
+	p.figures = nil
+	p.figureRows, p.pageRows = 0, 0
 	p.rendered, p.rendering = 0, 0
 	p.scroll, p.previewScroll = 0, 0
 	p.term = ""
@@ -319,12 +330,13 @@ func (m *model) open(p *pane) tea.Cmd {
 		return nil
 	}
 	p.focus = reading
-	a := &article{loading: true}
+	a := &article{loading: true, slug: e.ID}
 	p.doc = a
 	ctx, client, id := m.ctx, m.client, p.folder
 	return func() tea.Msg {
 		text, offline, err := client.Body(ctx, id, e.ID)
-		return bodyResult{a, text, offline, err}
+		raw, images := content.PrepareImages(text)
+		return bodyResult{a, raw, images, offline, err}
 	}
 }
 
@@ -336,23 +348,21 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width = min(max(1, v.Width), 260)
 		m.height = min(max(1, v.Height), 120)
+	case tea.ImageSupportMsg:
+		m.photos.support = v
 	case indexResult:
 		cmd = m.done(v)
 	case bodyResult:
 		a := v.request
 		a.loading, a.offline, a.failed, a.raw = false, v.offline, v.err != nil, v.text
+		a.images = v.images
 	case pictureResult:
-		v.request.pending = false
-		v.request.img = v.img
+		m.photos.finish(v)
 	case formatted:
 		p := v.pane
 		if p.doc == v.doc && p.rendering == v.width {
-			// Keep the position relative to the article on a line-width change.
-			if len(p.lines) > 0 {
-				p.scroll = p.scroll * len(v.lines) / len(p.lines)
-			}
-			p.lines, p.rendered, p.rendering = v.lines, v.width, 0
-			p.match = -1
+			p.relayout(v.lines, v.figures, v.rows)
+			p.rendered, p.rendering = v.width, 0
 		}
 	case tea.KeyPressMsg:
 		cmd = m.key(v)
@@ -362,6 +372,11 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case tea.MouseWheelMsg:
 		if m.showPicture {
+			if v.Button == tea.MouseWheelUp {
+				m.pictureKey("+")
+			} else if v.Button == tea.MouseWheelDown {
+				m.pictureKey("-")
+			}
 			break
 		}
 		switch v.Button {
@@ -374,7 +389,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if m.showPicture && m.active().doc == nil {
 		m.showPicture = false
 	}
-	return m, tea.Batch(cmd, m.reflow())
+	return m, tea.Batch(cmd, m.reflow(), m.loadVisibleImages())
 }
 
 // Each pane owns its wrapped layout. A split can share a response while using
@@ -388,16 +403,36 @@ func (m *model) reflow() tea.Cmd {
 	for _, b := range m.layout() {
 		p := b.pane
 		a := p.doc
-		if a == nil || a.loading || a.failed {
+		if p.focus != reading || a == nil || a.loading || a.failed {
 			continue
 		}
 		w := paperWidth(b.w)
-		if p.rendered == w || p.rendering != 0 {
-			if p.rendered == w && p.seek > 0 && p.rendering == 0 {
+		rows := 0
+		if len(a.images) != 0 {
+			rows = inlineRows(w, textHeight(b.h))
+		}
+		if p.rendering != 0 {
+			continue
+		}
+		if p.rendered == w {
+			if p.figureRows != rows {
+				p.resizeFigures(rows)
+			}
+			if p.pageRows > 0 && p.scroll > 0 && p.scroll == len(p.lines)-p.pageRows {
+				p.scroll = lastLine(p, b.h)
+			}
+			p.pageRows = textHeight(b.h)
+			if p.seek > 0 {
 				p.scroll = int(float64(lastLine(p, b.h))*p.seek + .5)
 				p.seek = 0
 			}
 			p.scroll = min(p.scroll, lastLine(p, b.h))
+			if !a.reported && !a.offline && (p.folder == "posts" || p.folder == "docs") {
+				a.reported = true
+				if text := strings.TrimSpace(a.raw); text != "" && text != "请在原页面查看此内容。" {
+					m.reads.Record(m.ctx, p.folder, a.slug)
+				}
+			}
 			continue
 		}
 		p.rendering = w
@@ -406,13 +441,58 @@ func (m *model) reflow() tea.Cmd {
 			if ctx.Err() != nil {
 				return nil
 			}
-			rendered := content.Render(raw, w, color)
-			if !color {
-				rendered = ansi.Strip(rendered)
-			}
-			lines := strings.Split(strings.Trim(rendered, "\r\n"), "\n")
-			return formatted{p, a, w, lines}
+			lines, figs := content.RenderArticle(raw, a.images, w, rows, color)
+			return formatted{p, a, w, lines, figs, rows}
 		})
 	}
 	return tea.Batch(cmds...)
+}
+
+// A height-only resize changes the reserved rows, not the Markdown. Splits
+// can share old slices, so construct fresh rows and offsets for this pane.
+func (p *pane) resizeFigures(rows int) {
+	if len(p.figures) == 0 {
+		p.figureRows = rows
+		return
+	}
+	lines := make([]string, 0, len(p.lines)+len(p.figures)*(rows-p.figureRows))
+	figs := make([]content.Figure, len(p.figures))
+	prev := 0
+	for i, fig := range p.figures {
+		lines = append(lines, p.lines[prev:fig.Row]...)
+		prev = fig.Row + p.figureRows
+		fig.Row = len(lines)
+		figs[i] = fig
+		lines = append(lines, make([]string, rows)...)
+	}
+	p.relayout(append(lines, p.lines[prev:]...), figs, rows)
+}
+
+// Anchor to the same image, or the paragraph range between two images.
+// Scaling the entire article by one percentage loses the place on long
+// pages where figures and text grow at different rates.
+func (p *pane) relayout(lines []string, figures []content.Figure, rows int) {
+	oldLo, oldHi, newLo, newHi := 0, len(p.lines), 0, len(lines)
+	for i, old := range p.figures {
+		if i >= len(figures) || old.Index != figures[i].Index {
+			break
+		}
+		if p.scroll < old.Row {
+			oldHi, newHi = old.Row, figures[i].Row
+			break
+		}
+		oldLo, newLo = old.Row, figures[i].Row
+		if p.scroll <= old.Row+p.figureRows {
+			oldHi, newHi = oldLo+p.figureRows, newLo+rows
+			break
+		}
+		oldLo, newLo = oldLo+p.figureRows, newLo+rows
+	}
+	if p.scroll > 0 && p.pageRows > 0 && p.scroll == len(p.lines)-p.pageRows {
+		p.scroll = max(0, len(lines)-p.pageRows)
+	} else if oldHi > oldLo {
+		p.scroll = newLo + int(int64(p.scroll-oldLo)*int64(newHi-newLo)/int64(oldHi-oldLo))
+	}
+	p.lines, p.figures, p.figureRows = lines, figures, rows
+	p.match = -1
 }

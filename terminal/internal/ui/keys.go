@@ -23,7 +23,11 @@ var help = []string{
 	"g  G        开头 / 末尾",
 	"PgUp PgDn   翻页",
 	"u           打开或隐藏原文地址",
-	"i           查看首张站内插图",
+	"i           放大附近插图 / 返回正文",
+	"← →         上一张 / 下一张",
+	"+ -  0      放大、缩小、复原（支持滚轮）",
+	"h j k l     平移放大的插图",
+	"r           重试加载插图",
 	"r           更新目录 / 重读",
 	"Esc         返回 / 清除筛选",
 	"q           返回或退出",
@@ -196,10 +200,7 @@ func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
 		return tea.Quit
 	}
 	if m.showPicture {
-		switch key {
-		case "esc", "i", "q", "enter":
-			m.showPicture = false
-		}
+		m.pictureKey(key)
 		return nil
 	}
 	if m.mode == "?" {
@@ -280,7 +281,7 @@ func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
 		return m.load(p.folder, true)
 	case "i":
 		if p.focus == reading {
-			return m.picture(p.doc)
+			m.picture(p)
 		}
 	case "u":
 		if p.focus == link {

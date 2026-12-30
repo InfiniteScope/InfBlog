@@ -85,6 +85,11 @@
 - **书签提示的宽度与排版**：底部 `Toaster` 设了 `--width: 430px`（见 app/layout.tsx）。默认 356px 扣掉图标（16）与两个按钮后**文本区只剩 147px**，描述会折成「…要跳回上次的 / 位置吗？」；430px 下文本区 221px、描述单行。375px 窄屏仍会折成 2 行但不溢出屏幕。
 - **书签提示的进度条**：`components/blog/bookmark-prompt.tsx` 的 `CountdownBar` 是 sonner `description` 里的一棵 React 元素（`<span data-bm-countdown>`），时长由 `useId` 作用域的 `<style>` 注入 `--bookmark-prompt-ms`（在 effect 里注入，确保"设好变量"发生在"动画起跑"之前，否则条会先按默认时长跑）。卡片在 hover 时被 sonner 标记为 `data-expanded=true`，所以"桥"的隐藏规则必须写 `[data-expanded="true"]` 且加 `!important`（用 `background: transparent` 而非 `display: none`，保留 `height: calc(var(--gap)+1px)` 的占位以免与相邻 toast 重叠）。
 
+## 当前状态（2026-12-30 终端插图与阅读来源）
+
+- 网页终端和 Go 阅读器支持正文站内插图、换图、缩放、平移和返回原位。SSH 限制图形画布与缓存，保留终端图形协议协商。按 i 放大附近插图，方向键换图，+/- 缩放，0 还原，Esc 返回。
+- 文章和文库按普通网页、网页终端、SSH、原生客户端区分累计和本月阅读量。仅保存汇总，网页沿用会话去重，SSH 和原生客户端按阅读会话去重。来源面板在 /admin/traffic。上线需先应用 20261230102648_add_reader_view_sources 并生成 Prisma Client。SSH 来源凭据只经本机回环传递，公网代理移除该请求头。测试见 scripts/test-reader-stats.ts、scripts/test-terminal-gallery.ts 与 terminal/README.md。
+
 ## 当前状态（2026-12-30 SSH 短命令）
 
 - 网页终端在帮助面板直接显示命令，按钮和 :ssh 共用逻辑。目录、列表和预览复制 ssh -p 2333 read@infinitescope.site。仅打开文章、文库或站点动态正文时带 -t、编码标识和当前进度。保留独立阅读器指纹校验提示，复制不可用时可手选。未改浏览量或看图逻辑。

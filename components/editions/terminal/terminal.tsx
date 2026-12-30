@@ -278,7 +278,13 @@ export function Terminal({
   }
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
-      if (help.current?.open || e.isComposing || e.defaultPrevented) return
+      if (
+        help.current?.open ||
+        document.querySelector("dialog[data-terminal-gallery][open]") ||
+        e.isComposing ||
+        e.defaultPrevented
+      )
+        return
       const k = e.key.toLowerCase(),
         primary = mac ? e.metaKey : e.ctrlKey
       const take = () => e.preventDefault()

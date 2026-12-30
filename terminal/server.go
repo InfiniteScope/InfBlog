@@ -21,6 +21,7 @@ import (
 	"charm.land/wish/v2"
 	wishtea "charm.land/wish/v2/bubbletea"
 	"github.com/charmbracelet/colorprofile"
+	uv "github.com/charmbracelet/ultraviolet"
 	gossh "golang.org/x/crypto/ssh"
 	"golang.org/x/net/netutil"
 
@@ -84,8 +85,16 @@ func parseLocation(s string) (location, error) {
 // Separate application host identity. No personal SSH keys or shell server
 // settings are loaded. Empty forwarding, subsystem and global request maps.
 func readerServer(c *content.Client, key string, color bool) (*ssh.Server, error) {
+	return readerServerWithViews(c, key, "", color)
+}
+
+func readerServerWithViews(c *content.Client, key, viewKey string, color bool) (*ssh.Server, error) {
 	if !filepath.IsAbs(key) {
 		return nil, errors.New("请指定阅读服务专用主机密钥的绝对路径")
+	}
+	reader, err := c.ForSSH(viewKey)
+	if err != nil {
+		return nil, err
 	}
 	if err := os.MkdirAll(filepath.Dir(key), 0700); err != nil {
 		return nil, err
@@ -122,10 +131,10 @@ func readerServer(c *content.Client, key string, color bool) (*ssh.Server, error
 			profile = colorprofile.NoTTY
 		}
 		options := append(wishtea.MakeOptions(s),
-			tea.WithEnvironment(env), tea.WithColorProfile(profile),
+			tea.WithEnvironment(env), tea.WithColorProfile(profile), tea.WithFilter(readerDisplay),
 			tea.WithContext(s.Context()), tea.WithoutSignalHandler(), tea.WithFPS(30),
 		)
-		return tea.NewProgram(ui.NewAt(s.Context(), c, loc.folder, loc.slug, "", useColor, loc.progress), options...)
+		return tea.NewProgram(ui.NewAt(s.Context(), reader, loc.folder, loc.slug, "", useColor, loc.progress), options...)
 	})
 	limit := func(next ssh.Handler) ssh.Handler {
 		return func(s ssh.Session) {
@@ -188,11 +197,11 @@ func checkListen(addr string, public bool) error {
 	return nil
 }
 
-func serve(ctx context.Context, client *content.Client, addr, key string, color, public, showHostKey bool) error {
+func serve(ctx context.Context, client *content.Client, addr, key, viewKey string, color, public, showHostKey bool) error {
 	if err := checkListen(addr, public); err != nil {
 		return err
 	}
-	srv, err := readerServer(client, key, color)
+	srv, err := readerServerWithViews(client, key, viewKey, color)
 	if err != nil {
 		return err
 	}
@@ -219,4 +228,23 @@ func serve(ctx context.Context, client *content.Client, addr, key string, color,
 		return nil
 	}
 	return err
+}
+
+// Bound the renderer as well as the decoded image cache. Graphics backends
+// allocate a canvas in physical pixels. A remote window's pixel report has
+// no reliable relationship to its character dimensions during a resize.
+func readerDisplay(_ tea.Model, msg tea.Msg) tea.Msg {
+	switch v := msg.(type) {
+	case tea.WindowSizeMsg:
+		v.Width = min(180, max(1, v.Width))
+		v.Height = min(60, max(1, v.Height))
+		return v
+	case uv.PixelSizeEvent:
+		return nil // use explicit cell dimensions or the renderer's default
+	case uv.CellSizeEvent:
+		if v.Width < 1 || v.Height < 1 || v.Width > 10 || v.Height > 20 {
+			return nil
+		}
+	}
+	return msg
 }

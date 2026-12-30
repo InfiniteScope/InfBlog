@@ -1,6 +1,8 @@
 import { createContext, memo, useContext, useState, useEffect } from "react"
 import ReactMarkdown from "react-markdown"
 import remarkGfm from "remark-gfm"
+import { trackTerminalRead } from "@/lib/terminal-view-client"
+import { ImageGallery, OpenImage } from "./image-gallery"
 import type { Entry, Folder } from "./model"
 
 const WithinLink = createContext(false)
@@ -15,6 +17,7 @@ export function ReaderImage({
   page: string
 }) {
   const linked = useContext(WithinLink)
+  const open = useContext(OpenImage)
   if (!src) return alt || null
   let url: URL
   const base = new URL(page)
@@ -30,8 +33,30 @@ export function ReaderImage({
     url.password
   )
     return alt || null
-  if (url.origin === base.origin)
-    return <img loading="lazy" alt={alt ?? ""} src={url.href} />
+  if (url.origin === base.origin) {
+    const image = (
+      <img
+        loading="lazy"
+        decoding="async"
+        referrerPolicy="no-referrer"
+        alt={alt ?? ""}
+        src={url.href}
+      />
+    )
+    // Markdown 中图片可能本身就是链接，保留这种链接的原始操作。
+    if (linked || !open) return image
+    return (
+      <button
+        type="button"
+        data-terminal-image=""
+        aria-haspopup="dialog"
+        aria-label={alt ? "放大图片 " + alt : "放大图片"}
+        onClick={(event) => open(event.currentTarget)}
+      >
+        {image}
+      </button>
+    )
+  }
   if (linked) return alt || "外站图片"
   return (
     <a href={url.href} target="_blank" rel="noopener noreferrer">
@@ -55,7 +80,15 @@ function Reader({ folder, entry }: { folder: Folder; entry: Entry }) {
         return r.json()
       })
       .then(({ content }) => {
-        if (!controller.signal.aborted) setBody(content)
+        if (controller.signal.aborted) return
+        if (typeof content !== "string") throw Error()
+        setBody(content)
+        try {
+          if (content.trim() && content !== "请在原页面查看此内容。")
+            trackTerminalRead(folder, entry.id)
+        } catch {
+          // 访客禁用统计所需的浏览器功能时，正文仍可正常显示。
+        }
       })
       .catch(() => {
         if (!controller.signal.aborted) setFailed(true)
@@ -78,26 +111,28 @@ function Reader({ folder, entry }: { folder: Folder; entry: Entry }) {
     )
   if (body === null) return <p role="status">正在读取正文…</p>
   return (
-    <ReactMarkdown
-      skipHtml
-      remarkPlugins={[remarkGfm]}
-      components={{
-        a: ({ children, href }) => (
-          <a href={href} target="_blank" rel="noopener noreferrer">
-            <WithinLink.Provider value>{children}</WithinLink.Provider>
-          </a>
-        ),
-        img: ({ src, alt }) => (
-          <ReaderImage
-            page={window.location.href}
-            alt={alt}
-            src={typeof src === "string" ? src : undefined}
-          />
-        ),
-      }}
-    >
-      {body}
-    </ReactMarkdown>
+    <ImageGallery>
+      <ReactMarkdown
+        skipHtml
+        remarkPlugins={[remarkGfm]}
+        components={{
+          a: ({ children, href }) => (
+            <a href={href} target="_blank" rel="noopener noreferrer">
+              <WithinLink.Provider value>{children}</WithinLink.Provider>
+            </a>
+          ),
+          img: ({ src, alt }) => (
+            <ReaderImage
+              page={window.location.href}
+              alt={alt}
+              src={typeof src === "string" ? src : undefined}
+            />
+          ),
+        }}
+      >
+        {body}
+      </ReactMarkdown>
+    </ImageGallery>
   )
 }
 

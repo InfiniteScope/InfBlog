@@ -231,10 +231,10 @@ func (m *model) status() string {
 
 func (m *model) View() tea.View {
 	if m.showPicture && m.width >= 20 && m.height >= 6 && m.active().doc != nil {
-		return m.pictureView(m.active().doc.picture)
+		return m.pictureView()
 	}
-	v := tea.NewView(m.screen())
-	v.AltScreen = true
+	v := tea.View{AltScreen: true}
+	v.Content = m.screen(&v.Images)
 	// Preserve native mouse selection on pages with links to copy.
 	if m.active().focus == reading {
 		v.MouseMode = tea.MouseModeCellMotion
@@ -242,7 +242,7 @@ func (m *model) View() tea.View {
 	return v
 }
 
-func (m *model) screen() string {
+func (m *model) screen(images *[]tea.Image) string {
 	if m.width < 20 || m.height < 6 {
 		return fit("InfBlog · q 退出", m.width)
 	}
@@ -254,12 +254,15 @@ func (m *model) screen() string {
 	}
 	boxes := m.layout()
 	body := m.paneView(boxes[0])
+	m.illustrate(boxes[0], body, images, 0, len(lines))
 	if len(boxes) == 2 {
 		other := m.paneView(boxes[1])
 		if boxes[0].w == m.width {
+			m.illustrate(boxes[1], other, images, 0, len(lines)+len(body)+1)
 			body = append(body, rule)
 			body = append(body, other...)
 		} else {
+			m.illustrate(boxes[1], other, images, boxes[0].w+1, len(lines))
 			separator := m.fg(edge, "│")
 			for i, line := range other {
 				body[i] += separator + line

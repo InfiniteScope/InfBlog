@@ -63,7 +63,7 @@ func run(ctx context.Context, args []string) error {
 	}
 	cache := opt.String("cache", dir, "公开文章缓存目录，设为空串关闭缓存")
 	mono := opt.Bool("no-color", os.Getenv("NO_COLOR") != "", "纯色模式")
-	var addr, hostkey, publicBase string
+	var addr, hostkey, publicBase, viewKey string
 	var plain, public, showHostKey bool
 	if serving {
 		conf, _ := os.UserConfigDir()
@@ -75,6 +75,7 @@ func run(ctx context.Context, args []string) error {
 		opt.BoolVar(&showHostKey, "print-host-key", false, "输出阅读器主机公钥，供本地启动器核对")
 		opt.BoolVar(&public, "public", false, "允许在非回环地址提供匿名阅读（入口名 read）")
 		opt.StringVar(&hostkey, "host-key", conf, "独立的服务端主机密钥，首次启动自动创建")
+		opt.StringVar(&viewKey, "view-key", "", "匿名阅读计数凭据文件的绝对路径，仅用于本机 127.0.0.1:3000，默认不统计")
 	} else {
 		opt.BoolVar(&plain, "plain", false, "输出纯文本后退出")
 	}
@@ -90,7 +91,7 @@ func run(ctx context.Context, args []string) error {
 		if len(args) != 0 {
 			return errors.New("serve 不接受路径参数")
 		}
-		return serve(ctx, client, addr, hostkey, !*mono, public, showHostKey)
+		return serve(ctx, client, addr, hostkey, viewKey, !*mono, public, showHostKey)
 	}
 	loc := location{folder: "posts"}
 	switch {
@@ -149,7 +150,14 @@ func textView(ctx context.Context, w io.Writer, c *content.Client, loc location)
 				if cached {
 					fmt.Fprintln(w, "[离线正文]")
 				}
-				fmt.Fprintln(w, content.Render(body, 88, false))
+				if _, err := fmt.Fprintln(w, content.Render(body, 88, false)); err != nil {
+					return err
+				}
+				if text := strings.TrimSpace(body); !offline && !cached && text != "" && text != "请在原页面查看此内容。" {
+					reads := c.NewReadSession()
+					reads.Record(ctx, loc.folder, loc.slug)
+					defer reads.Wait() // Give this short-lived command a bounded chance to deliver.
+				}
 			} else {
 				fmt.Fprintln(w, e.Summary)
 			}
