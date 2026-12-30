@@ -9,7 +9,44 @@ import (
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
+	"golang.org/x/image/draw"
 )
+
+// Uniformly spaced one-pixel rules are a worst case for a diagram thumbnail.
+// A coverage-preserving reduction retains all the rules, independently of
+// which column they happen to occupy.
+func BenchmarkArticleReduction(b *testing.B) {
+	src := image.NewRGBA(image.Rect(0, 0, 2048, 1024))
+	for i := 3; i < len(src.Pix); i += 4 {
+		src.Pix[i] = 255
+	}
+	for x := 0; x < 2048; x += 4 {
+		for y := 0; y < 1024; y++ {
+			i := src.PixOffset(x, y)
+			src.Pix[i], src.Pix[i+1], src.Pix[i+2] = 255, 255, 255
+		}
+	}
+	for _, test := range []struct {
+		name  string
+		scale draw.Scaler
+	}{
+		{"Approx", draw.ApproxBiLinear}, {"BiLinear", draw.BiLinear}, {"CatmullRom", draw.CatmullRom}, {"Reader", nil},
+	} {
+		b.Run(test.name, func(b *testing.B) {
+			var result *image.RGBA
+			b.ReportAllocs()
+			for b.Loop() {
+				if test.scale == nil {
+					result = FitImage(src, PreviewSide).(*image.RGBA)
+				} else {
+					result = image.NewRGBA(image.Rect(0, 0, 512, 256))
+					test.scale.Scale(result, result.Bounds(), src, src.Bounds(), draw.Src, nil)
+				}
+			}
+			b.ReportMetric(float64(result.RGBAAt(32, 40).R), "line-luma")
+		})
+	}
+}
 
 func TestArticleFigureOrderAndSourceBoundaries(t *testing.T) {
 	md := "前段\n\n![甲](/images/a.png)![乙][sample] 结尾\n\n" +
@@ -62,6 +99,53 @@ func TestAdaptiveImageSize(t *testing.T) {
 		if w > min(side, MaxDetailSide) || w*h > DetailPixels || w < min(side, 1240)-1 || w-2*h > 1 {
 			t.Fatalf("resolution %d: %dx%d", side, w, h)
 		}
+	}
+}
+
+func TestFitImageKeepsOnlyTightRGBA(t *testing.T) {
+	rect := image.Rect(0, 0, 320, 160)
+	clean := image.NewRGBA(rect)
+	if FitImage(clean, PreviewSide) != clean {
+		t.Fatal("copied a full-size, tightly packed PNG")
+	}
+	oversized := image.NewRGBA(image.Rect(0, 0, 320, 1024))
+	crop := oversized.SubImage(rect)
+	got := FitImage(crop, PreviewSide).(*image.RGBA)
+	if got == crop || cap(got.Pix) != 4*rect.Dx()*rect.Dy() {
+		t.Fatal("retained a large backing store")
+	}
+}
+
+func TestArticlePixelsAndDiagramCoverage(t *testing.T) {
+	src := image.NewRGBA(image.Rect(0, 0, 1920, 1080))
+	before := FitImage(src, PreviewSide).Bounds()
+	after := FitImage(src, ArticleSide).Bounds()
+	if after.Dx() < 960 || after.Dy() < 540 || after.Dx()*after.Dy() > ArticlePixels || after.Dx() < 2*before.Dx() {
+		t.Fatalf("insufficient detail or exceeded budget: %v -> %v", before, after)
+	}
+	// Every fourth pixel column belongs to a one-pixel rule. A 4:1
+	// reduction should keep one quarter of its intensity and alpha.
+	for x := 0; x < 1920; x += 4 {
+		for y := 0; y < 1080; y++ {
+			i := src.PixOffset(x, y)
+			src.Pix[i], src.Pix[i+3] = 255, 255
+		}
+	}
+	result := FitImage(src, 480).(*image.RGBA)
+	for i := 0; i < len(result.Pix); i += 4 {
+		if result.Pix[i] != 64 || result.Pix[i+3] != 64 {
+			t.Fatal("lost thin rule or its alpha")
+		}
+	}
+	// Fully transparent RGB must never bleed into neighboring pixels.
+	n := image.NewNRGBA(image.Rect(0, 0, 8, 8))
+	for i := 0; i < len(n.Pix); i += 4 {
+		n.Pix[i+1] = 255
+	}
+	n.Pix[0], n.Pix[1], n.Pix[3] = 255, 0, 128
+	out := FitImage(n, 2).(*image.RGBA).RGBAAt(0, 0)
+	if out.R != 8 || out.G != 0 || out.A != 8 {
+		t.Fatalf("unpremultiplied edge: %v", out)
 	}
 }
 

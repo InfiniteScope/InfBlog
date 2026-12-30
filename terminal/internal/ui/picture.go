@@ -19,22 +19,26 @@ const (
 	maxZoom     = 4
 )
 
-// Per reader: eight 0.5 MiB previews, or two previews plus one 3 MiB detail.
-// No disk or cross-session cache.
+// Keep the decoded pixels in the session only. Reuse details until the
+// visible images need the space, including after leaving the gallery.
 type gallery struct {
 	cache                   map[string]*picture
 	support                 tea.ImageSupportMsg
+	probing                 bool
 	pending                 int
 	clock                   uint64
 	index, zoom, panX, panY int
 }
 
 type picture struct {
-	img     image.Image
-	side    int
-	used    uint64
-	failed  bool
-	request *pictureRequest
+	img       image.Image
+	side      int
+	reduced   bool
+	used      uint64
+	failed    bool
+	request   *pictureRequest
+	mono      []string
+	monoWidth int
 }
 
 type pictureRequest struct {
@@ -66,8 +70,10 @@ func (g *gallery) finish(v pictureResult) {
 	p.failed = v.img == nil
 	if v.img != nil {
 		p.img, p.side = v.img, r.side
+		p.reduced = false
+		p.mono = nil
 		b := v.img.Bounds()
-		if max(b.Dx(), b.Dy()) < r.side && b.Dx()*b.Dy() < content.PreviewPixels-1024 {
+		if max(b.Dx(), b.Dy()) < r.side && b.Dx()*b.Dy() < content.ImageBudget(r.side)-2*r.side {
 			// The original is already smaller. A larger request won't help.
 			p.side = content.MaxDetailSide
 		}
@@ -76,25 +82,24 @@ func (g *gallery) finish(v pictureResult) {
 
 func (m *model) targetSide(width, height int, detail bool) int {
 	caps := m.photos.support
+	// ImageAt downloads the same original at every resolution. A single
+	// preview covers every character-cell zoom; graphics need at most one
+	// upgrade. The drawing box and visible crop still follow the window.
 	if !m.color || caps.Protocol == tea.ImageProtocolHalfBlocks {
-		return min(inlineSide, max(128, ((max(width, height*2)+127)/128)*128))
+		return inlineSide
 	}
 	cw, ch := caps.CellWidth, caps.CellHeight
 	if cw <= 0 || ch <= 0 {
 		cw, ch = 10, 20
 	}
-	target := max(width*min(cw, 64), height*min(ch, 128))
-	limit := inlineSide
-	if detail {
-		limit = content.MaxDetailSide
+	w, h := width*min(cw, 64), height*min(ch, 128)
+	if max(w, h) <= inlineSide && w*h <= content.PreviewPixels {
+		return inlineSide
 	}
-	// Quantize, so a one-column resize doesn't repeatedly fetch the image.
-	for _, bucket := range []int{256, 384, inlineSide, 896, content.MaxDetailSide} {
-		if bucket >= target || bucket >= limit {
-			return bucket
-		}
+	if !detail {
+		return content.ArticleSide
 	}
-	return limit
+	return content.MaxDetailSide
 }
 
 func (m *model) loadVisibleImages() tea.Cmd {
@@ -103,14 +108,16 @@ func (m *model) loadVisibleImages() tea.Cmd {
 		g.cancelHidden(nil)
 		return nil
 	}
-	wanted := make(map[string]int)
-	var order []string
+	wanted := make(map[string]int, maxPictures)
+	var order [maxPictures]string
+	count := 0
 	add := func(path string, side int) {
 		if _, ok := wanted[path]; !ok {
-			if len(order) == maxPictures {
+			if count == maxPictures {
 				return
 			}
-			order = append(order, path)
+			order[count] = path
+			count++
 		}
 		wanted[path] = max(wanted[path], side)
 	}
@@ -130,27 +137,28 @@ func (m *model) loadVisibleImages() tea.Cmd {
 			}
 		}
 	}
-	g.cancelHidden(wanted)
-	if m.showPicture && wanted[order[0]] > inlineSide {
-		g.makeRoom(wanted, 3)
+	if !m.showPicture {
+		g.planArticle(wanted, order[:count])
 	}
-	if len(order) == 0 || g.pending >= 2 {
+	g.cancelHidden(wanted)
+	if count == 0 || g.pending >= 2 {
 		return nil
 	}
+	g.makeRoom(wanted)
 	if g.cache == nil {
 		g.cache = make(map[string]*picture)
 	}
 	var cmds []tea.Cmd
-	for _, path := range order {
+	if m.color && !g.probing && g.support.Protocol == tea.ImageProtocolAuto {
+		// Hide terminal negotiation latency behind the first image download.
+		g.probing = true
+		cmds = append(cmds, tea.RequestImageSupport)
+	}
+	for _, path := range order[:count] {
 		p := g.cache[path]
 		if p == nil {
 			p = &picture{}
 			g.cache[path] = p
-			limit := maxPictures
-			if wanted[path] > inlineSide {
-				limit = 3
-			}
-			g.makeRoom(wanted, limit)
 		}
 		g.clock++
 		p.used = g.clock
@@ -176,30 +184,85 @@ func (m *model) loadVisibleImages() tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
+// Budget one preview per visible path, then assign the remaining space
+// to graphics terminals. Keep both neighboring diagrams at a stable size
+// while scrolling. In a dense split prefer already visible sharp images.
+func (g *gallery) planArticle(wanted map[string]int, order []string) {
+	const extra = content.ArticlePixels - content.PreviewPixels
+	slots := (maxPictures - len(order)) * content.PreviewPixels / extra
+	for _, warm := range []bool{true, false} {
+		for _, path := range order {
+			p := g.cache[path]
+			loading := p != nil && p.request != nil && p.request.side == content.ArticleSide
+			// A cache-pressure downgrade must not trigger an immediate
+			// round trip on returning to the page. Explicit zoom still
+			// requests a full detail.
+			if p != nil && p.reduced {
+				wanted[path] = inlineSide
+				continue
+			}
+			// Capability detection runs alongside the first request. Don't
+			// restart it when a terminal falls back to half-blocks.
+			if warm && loading {
+				wanted[path] = content.ArticleSide
+			}
+			if wanted[path] != content.ArticleSide || warm != (loading || p != nil && p.side >= content.ArticleSide) {
+				continue
+			}
+			if slots == 0 {
+				wanted[path] = inlineSide
+			} else {
+				slots--
+			}
+		}
+	}
+}
+
 func (g *gallery) cancelHidden(wanted map[string]int) {
 	for path, p := range g.cache {
-		if wanted[path] > inlineSide {
-			continue
-		}
-		if p.request != nil && (wanted[path] == 0 || p.request.side > inlineSide) {
+		if p.request != nil && p.request.side > wanted[path] {
 			p.request.cancel()
 			p.request = nil
 			if p.img == nil {
 				delete(g.cache, path)
 			}
 		}
-		if p.img != nil {
-			b := p.img.Bounds()
-			if max(b.Dx(), b.Dy()) > inlineSide || b.Dx()*b.Dy() > content.PreviewPixels {
-				p.img = content.FitImage(p.img, inlineSide)
-				p.side = inlineSide
-			}
-		}
 	}
 }
 
-func (g *gallery) makeRoom(wanted map[string]int, limit int) {
-	for len(g.cache) > limit {
+func (p *picture) pixels() int {
+	if p == nil || p.img == nil {
+		return 0
+	}
+	b := p.img.Bounds()
+	return b.Dx() * b.Dy()
+}
+
+func (p *picture) shrink(side int) {
+	p.img = content.FitImage(p.img, side)
+	p.side = side
+	p.reduced = side == inlineSide
+	p.mono = nil
+}
+
+// Reserve the worst case for each new or in-flight request. Old versions
+// of a visible image are replaced, never added as another cache entry.
+func (g *gallery) makeRoom(wanted map[string]int) {
+	const maxPixels = maxPictures * content.PreviewPixels
+	count, pixels := len(g.cache), 0
+	for _, p := range g.cache {
+		pixels += p.pixels()
+	}
+	for path, side := range wanted {
+		p := g.cache[path]
+		if p == nil {
+			count++
+		} else if p.side >= side || p.failed {
+			continue
+		}
+		pixels += content.ImageBudget(side) - p.pixels()
+	}
+	for count > maxPictures || pixels > maxPixels {
 		oldest := ""
 		for path, p := range g.cache {
 			if wanted[path] == 0 && (oldest == "" || p.used < g.cache[oldest].used) {
@@ -207,8 +270,29 @@ func (g *gallery) makeRoom(wanted map[string]int, limit int) {
 			}
 		}
 		if oldest == "" {
-			return
+			// A split or resize needs several previews at once. Only now
+			// downsample retained details that are still on screen.
+			for path, p := range g.cache {
+				if pixels <= maxPixels {
+					break
+				}
+				n := p.pixels()
+				if n > content.ImageBudget(wanted[path]) {
+					p.shrink(wanted[path])
+					pixels -= n - p.pixels()
+				}
+			}
+			break
 		}
+		// When switching to another large diagram, a small copy of the
+		// previous one usually still fits. Keep it for the return to prose.
+		old := g.cache[oldest]
+		pixels -= old.pixels()
+		if count <= maxPictures && old.pixels() > content.PreviewPixels && pixels+content.PreviewPixels <= maxPixels {
+			old.shrink(inlineSide)
+			break
+		}
+		count--
 		delete(g.cache, oldest)
 	}
 }
@@ -326,17 +410,36 @@ func (m *model) drawPhoto(lines []string, out *[]tea.Image, path string, ox, oy,
 	}
 	w, h := viewport.Dx(), rows
 	x := viewport.Min.X
+	b := p.img.Bounds()
+	if b.Empty() {
+		return
+	}
+	cw, ch := m.photos.support.CellWidth, m.photos.support.CellHeight
+	if cw <= 0 || ch <= 0 || !m.color {
+		cw, ch = 10, 20
+	}
+	cw, ch = min(cw, 64), min(ch, 128)
 	if zoom > 1 {
-		b := p.img.Bounds()
-		cw, ch := m.photos.support.CellWidth, m.photos.support.CellHeight
-		if cw <= 0 || ch <= 0 || !m.color {
-			cw, ch = 10, 20
-		}
-		cw, ch = min(cw, 64), min(ch, 128)
 		w = max(1, min(w, h*ch*b.Dx()/(cw*b.Dy()))) * zoom
 		h = max(1, min(h, viewport.Dx()*cw*b.Dy()/(ch*b.Dx()))) * zoom
 		x += (viewport.Dx()-w)/2 - limitPan(m.photos.panX, w-viewport.Dx())
 		y += (rows-h)/2 - limitPan(m.photos.panY, h-rows)
+	} else if m.color {
+		// While the high-resolution request is in flight, keep the preview
+		// in its existing box. Kitty can move it without uploading a scaled
+		// copy that will be discarded as soon as the request finishes.
+		if m.showPicture && p.request != nil {
+			pane := m.active()
+			if pane.rendered > 0 && pane.figureRows > 0 {
+				w, h = min(w, pane.rendered), min(h, pane.figureRows)
+			}
+		}
+		// Omit whole cells of transparent letterboxing. Keep the same
+		// fitted image size, centering and clipping as FitContain.
+		pw, ph := b.Dx()*ch, b.Dy()*cw
+		w, h = min(w, (h*pw+ph-1)/ph), min(h, (w*ph+pw-1)/pw)
+		x += (viewport.Dx() - w) / 2
+		y += (rows - h) / 2
 	}
 	if m.color {
 		clip := visible.Add(image.Pt(ox, oy))
@@ -365,37 +468,55 @@ func (m *model) drawPhoto(lines []string, out *[]tea.Image, path string, ox, oy,
 		*out = append(*out, im)
 		return
 	}
-	mono := monochrome(p.img, w, h)
-	for r := visible.Min.Y; r < visible.Max.Y; r++ {
-		if r < y || r >= y+h {
-			continue
-		}
-		row := center(mono[r-y], w)
-		left, right := max(0, visible.Min.X-x), min(len(row), visible.Max.X-x)
-		if left < right {
-			lines[r] = fit(spaces(max(x, visible.Min.X))+row[left:right], lineWidth)
-		}
+	// Monochrome terminals don't have the renderer's pixel cache. Scrolling
+	// only changes which rows are visible, not their pixel values.
+	box := image.Rect(0, 0, w, h)
+	part := box.Intersect(visible.Sub(image.Pt(x, y)))
+	if part.Empty() {
+		return
+	}
+	mono := p.mono
+	start := 0
+	if zoom > 1 {
+		// Never allocate a 4×4 canvas for a zoomed/panned view.
+		mono = monochrome(p.img, box, part)
+		start = part.Min.Y
+	} else if p.monoWidth != w || len(mono) != h {
+		p.monoWidth = w
+		mono = monochrome(p.img, box, box)
+		p.mono = mono
+	}
+	prefix := spaces(x + part.Min.X)
+	suffix := spaces(lineWidth - x - part.Max.X)
+	for r := part.Min.Y; r < part.Max.Y; r++ {
+		lines[y+r] = prefix + mono[r-start] + suffix
 	}
 }
 
 // Assume a 1:2 cell aspect ratio in monochrome terminals.
-func monochrome(img image.Image, w, h int) []string {
+func monochrome(img image.Image, box, part image.Rectangle) []string {
 	const shades = " .:-=+*#%@"
-	rows := make([]string, h)
+	rows := make([]string, part.Dy())
 	b := img.Bounds()
-	if b.Empty() {
-		return rows
-	}
+	w, h := box.Dx(), box.Dy()
 	cols := min(w, max(1, h*2*b.Dx()/b.Dy()))
 	height := min(h, max(1, w*b.Dy()/(2*b.Dx())))
-	for y := 0; y < height; y++ {
-		line := make([]byte, cols)
-		for x := range line {
-			pixel := img.At(b.Min.X+x*b.Dx()/cols, b.Min.Y+y*b.Dy()/height)
-			level := int(color.GrayModel.Convert(pixel).(color.Gray).Y)
-			line[x] = shades[level*len(shades)/256]
+	x0, y0 := (w-cols)/2, (h-height)/2
+	region := part.Intersect(image.Rect(x0, y0, x0+cols, y0+height))
+	blank := spaces(part.Dx())
+	line := []byte(blank)
+	for y := part.Min.Y; y < part.Max.Y; y++ {
+		if y < region.Min.Y || y >= region.Max.Y {
+			rows[y-part.Min.Y] = blank
+			continue
 		}
-		rows[(h-height)/2+y] = string(line)
+		sy := b.Min.Y + (y-y0)*b.Dy()/height
+		for x := region.Min.X; x < region.Max.X; x++ {
+			sx := b.Min.X + (x-x0)*b.Dx()/cols
+			level := int(color.GrayModel.Convert(img.At(sx, sy)).(color.Gray).Y)
+			line[x-part.Min.X] = shades[level*len(shades)/256]
+		}
+		rows[y-part.Min.Y] = string(line)
 	}
 	return rows
 }

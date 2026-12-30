@@ -335,12 +335,21 @@ func (m *model) open(p *pane) tea.Cmd {
 	ctx, client, id := m.ctx, m.client, p.folder
 	return func() tea.Msg {
 		text, offline, err := client.Body(ctx, id, e.ID)
-		raw, images := content.PrepareImages(text)
+		raw, images := content.PrepareArticle(text, e.Title)
 		return bodyResult{a, raw, images, offline, err}
 	}
 }
 
-func (m *model) Init() tea.Cmd { return m.load(m.active().folder, false) }
+func (m *model) Init() tea.Cmd {
+	index := m.load(m.active().folder, false)
+	if !m.color {
+		return index
+	}
+	// Ask once while the catalog is loading. A terminal that doesn't answer
+	// can take a second to fall back to half blocks, even for cached images.
+	m.photos.probing = true
+	return tea.Batch(index, tea.RequestImageSupport)
+}
 
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var cmd tea.Cmd

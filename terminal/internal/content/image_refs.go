@@ -88,10 +88,10 @@ type Figure struct {
 	Index, Row int
 }
 
-// RenderArticle reserves space for each illustration before its bytes arrive.
+// RenderArticle lays out the result of PrepareArticle before image bytes arrive.
 // Only figure indices from the original, validated list can become requests.
 func RenderArticle(md string, refs []ImageRef, width, rows int, color bool) ([]string, []Figure) {
-	rendered := Render(md, width, color)
+	rendered := renderPrepared(md, width, color)
 	lines := strings.Split(strings.Trim(rendered, "\n"), "\n")
 	if len(refs) == 0 {
 		return lines, nil

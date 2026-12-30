@@ -5,9 +5,15 @@ import (
 	"strings"
 	"unicode"
 
-	"charm.land/glamour/v2"
+	glow "charm.land/glamour/v2/ansi"
 	"charm.land/glamour/v2/styles"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/ast"
+	"github.com/yuin/goldmark/extension"
+	"github.com/yuin/goldmark/renderer"
+	"github.com/yuin/goldmark/text"
+	"github.com/yuin/goldmark/util"
 )
 
 func cleanText(s string) string {
@@ -50,13 +56,30 @@ func safeOutput(s string, color bool) string {
 // Render uses display columns, not bytes. Glamour handles normal word boundaries
 // and tables, Hardwrap also handles CJK paragraphs, URLs and long code lines.
 func Render(markdown string, width int, color bool) string {
-	width = max(1, min(width, 512))
+	return renderPrepared(PrepareMath(cleanText(markdown)), width, color)
+}
+
+// PrepareArticle parses the original text once per response. A resize or a
+// split only needs to wrap the prepared content for its new column count.
+func PrepareArticle(markdown, title string) (string, []ImageRef) {
 	md := cleanText(markdown)
+	// The interactive pane already has a sticky article title. Keep distinct
+	// headings, title-only bodies and indented code, even when titles match.
+	head, tail, _ := strings.Cut(strings.TrimLeft(md, "\n"), "\n")
+	if strings.TrimSpace(tail) != "" && strings.HasPrefix(head, "# ") && strings.TrimSpace(head[2:]) == title {
+		md = tail
+	}
+	md, refs := PrepareImages(md)
+	return PrepareMath(md), refs
+}
+
+func renderPrepared(md string, width int, color bool) string {
+	width = max(1, min(width, 512))
 	result := md
-	// On extremely narrow panes, or unusually large inputs, use the plain
-	// representation instead of attempting to fit a syntax tree and tables.
-	if width >= 20 && len(md) <= 512<<10 && strings.Count(md, "\n") < 16000 {
-		result = formatMarkdown(md, width, color)
+	// Give table layout a minimum working width. Hardwrap fits the final
+	// cells in narrower split panes without reverting to Markdown source.
+	if len(md) <= 512<<10 && strings.Count(md, "\n") < 16000 {
+		result = formatMarkdown(md, max(20, width), color)
 	}
 	result = safeOutput(result, color)
 	result = strings.ReplaceAll(result, "\t", "    ")
@@ -80,18 +103,78 @@ func formatMarkdown(md string, width int, color bool) (result string) {
 	style := styles.TokyoNightStyleConfig
 	if !color {
 		style = styles.NoTTYStyleConfig
+		style.Strong, style.Emph = glow.StylePrimitive{}, glow.StylePrimitive{}
+		style.Code.BlockPrefix, style.Code.BlockSuffix = "", ""
 	}
 	zero := uint(0)
 	style.Document.Margin = &zero
 	style.Document.Color = nil
 	style.CodeBlock.Margin = &zero
-	renderer, err := glamour.NewTermRenderer(glamour.WithStyles(style), glamour.WithWordWrap(width), glamour.WithTableWrap(true))
-	if err != nil {
+	// Glamour normally prints literal Markdown prefixes even in colour.
+	// Keep levels distinguishable without consuming columns in narrow panes.
+	blue, cyan := "#89b4fa", "#89dceb"
+	for level, h := range []*glow.StyleBlock{&style.H1, &style.H2, &style.H3, &style.H4, &style.H5, &style.H6} {
+		h.Prefix = ""
+		if color && level == 1 {
+			h.Color = &blue
+		}
+		if color && level > 1 {
+			h.Color = &cyan
+		}
+	}
+
+	src := []byte(md)
+	parser := goldmark.New(goldmark.WithExtensions(extension.Table, extension.Strikethrough,
+		extension.TaskList, extension.DefinitionList)).Parser()
+	doc := parser.Parse(text.NewReader(src))
+	src = readerLinks(doc, src)
+	wrap := true
+	term := glow.NewRenderer(glow.Options{Styles: style, WordWrap: width, TableWrap: &wrap, InlineTableLinks: true})
+	r := renderer.NewRenderer(renderer.WithNodeRenderers(util.Prioritized(term, 100)))
+	var out strings.Builder
+	if err := r.Render(&out, src, doc); err != nil || strings.TrimSpace(ansi.Strip(out.String())) == "" {
 		return md
 	}
-	result, err = renderer.Render(md)
-	if err != nil || strings.TrimSpace(ansi.Strip(result)) == "" {
-		return md
+	return out.String()
+}
+
+// Glamour emits OSC 8 even in inline-link mode. Word wrapping can split that
+// sequence inside a long CJK URL before safeOutput ever sees it. Resolve
+// labels in the syntax tree instead, leaving code and literal URLs alone.
+func readerLinks(doc ast.Node, src []byte) []byte {
+	var replace []ast.Node
+	_ = ast.Walk(doc, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
+		if !entering {
+			return ast.WalkContinue, nil
+		}
+		switch n := node.(type) {
+		case *ast.Link:
+			// Glamour treats an in-page anchor as label-only, without OSC.
+			n.Destination = []byte("#")
+		case *ast.AutoLink, *ast.Image:
+			replace = append(replace, node)
+			return ast.WalkSkipChildren, nil
+		}
+		return ast.WalkContinue, nil
+	})
+	// Replace after the walk so adjacent links are not skipped. The appended
+	// labels are text nodes and never get parsed a second time as Markdown.
+	for _, node := range replace {
+		start := len(src)
+		switch n := node.(type) {
+		case *ast.AutoLink:
+			src = append(src, n.Label(src)...)
+		case *ast.Image:
+			// Valid local figures already have separate, lazy-loaded slots.
+			src = append(src, "〔图"...)
+			if alt := singleLine(string(n.Text(src))); alt != "" {
+				src = append(src, " · "...)
+				src = append(src, alt...)
+			}
+			src = append(src, "〕"...)
+		}
+		parent := node.Parent()
+		parent.ReplaceChild(parent, node, ast.NewTextSegment(text.NewSegment(start, len(src))))
 	}
-	return result
+	return src
 }

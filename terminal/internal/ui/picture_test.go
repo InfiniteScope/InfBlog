@@ -92,6 +92,68 @@ func TestInlineGalleryAndRestore(t *testing.T) {
 	screenFits(t, m)
 }
 
+func TestPreviewToDetailReusesImage(t *testing.T) {
+	for _, protocol := range []tea.ImageProtocol{tea.ImageProtocolKitty, tea.ImageProtocolHalfBlocks} {
+		t.Run(protocol.String(), func(t *testing.T) {
+			m, s := illustrated(t, "![图一](/images/one.png)\n\n"+strings.Repeat("正文\n\n", 25), true)
+			send(m, tea.ImageSupportMsg{Protocol: protocol, CellWidth: 8, CellHeight: 16})
+			before := m.View().Images[0]
+			_, cmd := m.Update(tea.KeyPressMsg{Code: 'i', Text: "i"})
+			preview := m.View().Images[0]
+			if protocol == tea.ImageProtocolKitty && (preview.Image != before.Image || before.Width != preview.Width || before.Height != preview.Height) {
+				t.Fatalf("needless Kitty re-upload before detail arrived: %+v -> %+v", before, preview)
+			}
+			run(m, cmd)
+			typeText(m, "+++0ii++0i")
+			want := 1
+			if protocol == tea.ImageProtocolKitty {
+				want++
+			}
+			if len(s.requests) != want {
+				t.Fatalf("expected %d image requests, got %v", want, s.sizes)
+			}
+		})
+	}
+}
+
+func TestVisibleImagesShareBudget(t *testing.T) {
+	g := gallery{cache: map[string]*picture{
+		"detail": {img: image.NewRGBA(image.Rect(0, 0, 1024, 768)), side: content.MaxDetailSide},
+		"first":  {img: image.NewRGBA(image.Rect(0, 0, 512, 256)), side: inlineSide},
+		"second": {img: image.NewRGBA(image.Rect(0, 0, 512, 256)), side: inlineSide},
+	}}
+	want := map[string]int{"detail": inlineSide, "first": inlineSide, "second": inlineSide}
+	g.makeRoom(want)
+	if g.cache["detail"].side != content.MaxDetailSide {
+		t.Fatal("discarded a reusable detail")
+	}
+	want["third"] = inlineSide
+	g.makeRoom(want)
+	if g.cache["detail"].side != inlineSide || g.cache["detail"].pixels() > content.PreviewPixels {
+		t.Fatal("failed to reserve the fourth visible preview")
+	}
+}
+
+func TestMonochromeZoomOnlyDrawsCrop(t *testing.T) {
+	img := image.NewGray(image.Rect(0, 0, 120, 84))
+	for i := range img.Pix {
+		img.Pix[i] = byte(i * 17)
+	}
+	for _, box := range []image.Rectangle{image.Rect(0, 0, 130, 30), image.Rect(0, 0, 110, 80)} {
+		all := monochrome(img, box, box)
+		part := image.Rect(8, 3, 67, 28)
+		view := monochrome(img, box, part)
+		if len(view) != part.Dy() {
+			t.Fatal("allocated hidden rows")
+		}
+		for row, line := range view {
+			if line != all[row+part.Min.Y][part.Min.X:part.Max.X] {
+				t.Fatal("crop differs from full-size rendering")
+			}
+		}
+	}
+}
+
 func TestInlineFailureRetryAndCancellation(t *testing.T) {
 	m, s := illustrated(t, strings.Repeat("前言\n\n", 25)+"![末尾](/images/a.png)", true)
 	_, pending := m.Update(tea.KeyPressMsg{Code: 'G', Text: "G"})
@@ -169,5 +231,61 @@ func TestPaneClipsAndBoundedCache(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestSwitchToLargeFigurePreservesPreviousPreview(t *testing.T) {
+	first := &picture{img: image.NewRGBA(image.Rect(0, 0, 1000, 720)), side: content.MaxDetailSide}
+	g := gallery{cache: map[string]*picture{"first": first}}
+	g.makeRoom(map[string]int{"second": content.MaxDetailSide})
+	if g.cache["first"] != first || first.side != inlineSide || first.pixels() > content.PreviewPixels || first.img == nil {
+		t.Fatal("returning to the original page would download the figure again")
+	}
+	want := map[string]int{"first": content.ArticleSide}
+	g.planArticle(want, []string{"first"})
+	if want["first"] > first.side {
+		t.Fatal("returning to the original page would refetch the thumbnail")
+	}
+}
+
+func TestTwoGraphicsImagesKeepResolutionOnScroll(t *testing.T) {
+	for _, proto := range []tea.ImageProtocol{tea.ImageProtocolKitty, tea.ImageProtocolITerm2, tea.ImageProtocolSixel, tea.ImageProtocolHalfBlocks} {
+		t.Run(proto.String(), func(t *testing.T) {
+			s := &illustratedSite{article: "![one](/images/a.png)\n\n![two](/images/b.png)\n\n" + strings.Repeat("正文\n\n", 20)}
+			m := newModel(t.Context(), s, "posts", "", "", true)
+			run(m, m.Init())
+			send(m, tea.ImageSupportMsg{Protocol: proto, CellWidth: 10, CellHeight: 20})
+			send(m, tea.WindowSizeMsg{Width: 108, Height: 36})
+			press(m, tea.KeyEnter)
+			for range 3 {
+				typeText(m, strings.Repeat("j", 27)+strings.Repeat("k", 27))
+			}
+			want := content.ArticleSide
+			if proto == tea.ImageProtocolHalfBlocks {
+				want = inlineSide
+			}
+			if len(s.sizes) != 2 || s.sizes[0] != want || s.sizes[1] != want {
+				t.Fatalf("unstable resolution or extra downloads: %v", s.sizes)
+			}
+			total := 0
+			for _, cached := range m.photos.cache {
+				total += len(cached.img.(*image.RGBA).Pix)
+			}
+			if total > 4<<20 {
+				t.Fatalf("cache size %d", total)
+			}
+		})
+	}
+}
+
+func TestPictureResolutionTracksWindow(t *testing.T) {
+	m := newModel(t.Context(), &fakeSite{}, "posts", "", "", true)
+	m.photos.support = tea.ImageSupportMsg{Protocol: tea.ImageProtocolKitty, CellWidth: 10, CellHeight: 20}
+	if m.targetSide(40, 12, false) != inlineSide || m.targetSide(96, 27, false) != content.ArticleSide || m.targetSide(96, 27, true) != content.MaxDetailSide {
+		t.Fatal("pixel budget does not follow terminal window")
+	}
+	m.photos.support.Protocol = tea.ImageProtocolHalfBlocks
+	if m.targetSide(160, 45, true) != inlineSide {
+		t.Fatal("unnecessary full decode in a character terminal")
 	}
 }
